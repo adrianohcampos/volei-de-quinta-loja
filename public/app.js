@@ -160,6 +160,14 @@ function productionHTML() {
   </div>`;
 }
 
+// Prazo total = produção + envio, no mesmo formato do site da Vavi ("de 11 a 13 dias úteis")
+function deliveryText(shipDays) {
+  const { min = 0, max = min } = config.productionDays || {};
+  const a = Number(shipDays) + Number(min || 0);
+  const b = Number(shipDays) + Number(max || min || 0);
+  return a === b ? `${a} dias úteis` : `de ${a} a ${b} dias úteis`;
+}
+
 // ---------- vitrine ----------
 async function viewCatalog() {
   const products = await api('/products');
@@ -304,7 +312,7 @@ async function viewCart() {
           ${msg}
           ${ship ? `<div class="ship-opts">${ship.options.map((o, i) => `
             <label class="ship-opt"><input type="radio" name="ship" value="${i}" ${i === ship.index ? 'checked' : ''}>
-              <span class="grow">${esc(o.name)}${o.days != null ? `<small>até ${esc(o.days)} dias úteis após a produção</small>` : ''}</span><strong>${o.price === 0 ? 'Grátis' : brl(o.price)}</strong></label>`).join('')}
+              <span class="grow">${esc(o.name)}${o.days != null ? `<small>Prazo: ${deliveryText(o.days)}</small>` : ''}</span><strong>${o.price === 0 ? 'Grátis' : brl(o.price)}</strong></label>`).join('')}
           </div>` : ''}
           <div style="margin-top:16px">
             <div class="sum"><span>Subtotal</span><span>${brl(r.subtotal)}</span></div>
@@ -312,7 +320,7 @@ async function viewCart() {
             <div class="sum total"><span>Total</span><span>${brl(r.subtotal + (opt?.price || 0))}</span></div>
           </div>
           <button class="btn block" id="go" style="margin-top:14px" ${opt ? '' : 'disabled'}>Continuar</button>
-          <p class="muted center" style="font-size:.8rem;margin:10px 0 0">Camisetas produzidas sob demanda: o prazo de entrega começa a contar após a produção.</p>
+          <p class="muted center" style="font-size:.8rem;margin:10px 0 0">Produtos feitos sob encomenda: os prazos de frete já incluem a produção.</p>
         </div>
       </div>`;
   }
@@ -377,7 +385,7 @@ async function viewCheckout() {
       ${quoting ? '<p class="muted"><span class="pulse"></span>Calculando frete…</p>'
         : ship ? `<div class="ship-opts">${ship.options.map((o, i) => `
             <label class="ship-opt"><input type="radio" name="ship" value="${i}" ${i === ship.index ? 'checked' : ''}>
-              <span class="grow">${esc(o.name)}${o.days != null ? `<small>até ${esc(o.days)} dias úteis após a produção</small>` : ''}</span><strong>${o.price === 0 ? 'Grátis' : brl(o.price)}</strong></label>`).join('')}</div>`
+              <span class="grow">${esc(o.name)}${o.days != null ? `<small>Prazo: ${deliveryText(o.days)}</small>` : ''}</span><strong>${o.price === 0 ? 'Grátis' : brl(o.price)}</strong></label>`).join('')}</div>`
         : '<p class="muted">Informe um CEP válido para calcular o frete.</p>'}
       <div class="sum" style="margin-top:10px"><span>Subtotal</span><span>${brl(r.subtotal)}</span></div>
       <div class="sum"><span>Frete</span><span>${opt && !quoting ? brl(opt.price) : '—'}</span></div>
