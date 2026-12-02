@@ -3,6 +3,7 @@ const app = document.getElementById('app');
 const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const digits = (s) => String(s ?? '').replace(/\D/g, '');
+const fmtPhone = (s) => digits(s).slice(0, 11).replace(/^(\d{2})(\d)/, '($1) $2').replace(/(\d{4,5})(\d{4})$/, '$1-$2');
 
 // ---------- armazenamento local (com proteção) ----------
 const store = {
@@ -36,6 +37,80 @@ function toast(msg) {
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
+// ---------- sessão do cliente ----------
+let me = null; // { customer, addresses } quando logado
+let loginEnabled = false;
+async function loadMe() {
+  try {
+    const r = await api('/me');
+    loginEnabled = !!r.loginEnabled;
+    me = r.customer ? r : null;
+  } catch { me = null; }
+  renderAccountLink();
+}
+function renderAccountLink() {
+  const a = document.getElementById('acct-link');
+  const orders = document.getElementById('orders-link');
+  if (me) {
+    const first = (me.customer.name || me.customer.email).split(/[\s@]/)[0];
+    a.textContent = `Olá, ${first}`; a.href = '#/conta'; a.hidden = false; orders.hidden = true;
+  } else {
+    a.textContent = 'Entrar'; a.href = '#/entrar'; a.hidden = !loginEnabled; orders.hidden = false;
+  }
+}
+
+// Formulário de login em 2 passos (e-mail -> código). Reutilizado na tela Entrar e na página do pedido.
+function mountLogin(container, { email = '', order = null, onDone, intro = '' }) {
+  let step = order ? 'code-pending' : 'email';
+  let sentTo = '';
+  const draw = (msg = '') => {
+    if (step === 'email' || step === 'code-pending') {
+      container.innerHTML = `${intro}
+        <form data-login="email">
+          ${order ? '' : `<div class="field"><label for="lg-email">Seu e-mail</label><input id="lg-email" type="email" autocomplete="email" inputmode="email" value="${esc(email)}" required></div>`}
+          ${msg}<button class="btn block">${order ? 'Enviar código para o meu e-mail' : 'Receber código'}</button>
+        </form>`;
+    } else {
+      container.innerHTML = `${intro}
+        <form data-login="code">
+          <p class="muted" style="margin-top:0">Enviamos um código de 6 números para <b>${esc(sentTo)}</b>. Confira também a caixa de spam.</p>
+          <div class="field"><label for="lg-code">Código</label><input id="lg-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="000000" style="font-size:1.6rem;letter-spacing:.4em;text-align:center" required></div>
+          ${msg}<button class="btn block">Entrar</button>
+          <p class="center" style="margin:10px 0 0"><button type="button" class="link-btn" data-login="resend">Reenviar código</button>${order ? '' : ' · <button type="button" class="link-btn" data-login="change">Trocar e-mail</button>'}</p>
+        </form>`;
+      const c = container.querySelector('#lg-code');
+      c.focus();
+      c.addEventListener('input', () => { c.value = digits(c.value).slice(0, 6); if (c.value.length === 6) container.querySelector('form').requestSubmit(); });
+    }
+  };
+  const send = async () => {
+    const body = order ? { orderId: order.id, token: order.token } : { email: (email = container.querySelector('#lg-email')?.value.trim() || email) };
+    const r = await api('/auth/request-code', { method: 'POST', body });
+    sentTo = r.emailMasked; step = 'code'; draw();
+  };
+  container.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = container.querySelector('form .btn');
+    btn.disabled = true;
+    try {
+      if (step !== 'code') await send();
+      else {
+        const code = container.querySelector('#lg-code').value;
+        const body = order ? { orderId: order.id, token: order.token, code } : { email, code };
+        const r = await api('/auth/verify', { method: 'POST', body });
+        me = r; loginEnabled = true; renderAccountLink();
+        onDone && onDone();
+      }
+    } catch (err) { draw(`<div class="msg err">${esc(err.message)}</div>`); }
+  };
+  container.onclick = async (e) => {
+    const act = e.target.dataset?.login;
+    if (act === 'change') { step = 'email'; draw(); }
+    if (act === 'resend') { try { await send(); toast('Código reenviado!'); } catch (err) { draw(`<div class="msg err">${esc(err.message)}</div>`); } }
+  };
+  draw();
+}
+
 // ---------- roteador ----------
 let cleanup = null;
 const routes = [
@@ -45,6 +120,8 @@ const routes = [
   [/^#\/checkout$/, viewCheckout],
   [/^#\/pedido\/([A-Z0-9]+)$/, viewOrder],
   [/^#\/meus-pedidos$/, viewMyOrders],
+  [/^#\/entrar$/, viewLogin],
+  [/^#\/conta$/, viewAccount],
 ];
 async function router() {
   if (cleanup) { cleanup(); cleanup = null; }
@@ -64,6 +141,7 @@ async function router() {
 }
 window.addEventListener('hashchange', router);
 updateBadge();
+await loadMe();
 router();
 
 // ---------- vitrine ----------
@@ -204,6 +282,8 @@ async function viewCart() {
             <div class="field" style="flex:1;margin:0"><label for="cep">CEP de entrega</label><input id="cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" value="${esc(ship?.cep || '')}" required></div>
             <button class="btn ghost" style="align-self:end">Calcular</button>
           </form>
+          ${!ship && me?.addresses?.length ? `<div class="row" style="margin-top:8px;gap:6px">${[...new Map(me.addresses.map((a) => [a.cep, a])).values()].slice(0, 3).map((a) =>
+            `<button type="button" class="chip" data-cep="${esc(a.cep)}">📍 ${esc(a.cep.replace(/(\d{5})(\d{3})/, '$1-$2'))} · ${esc(a.street.split(' ').slice(0, 3).join(' '))}</button>`).join('')}</div>` : ''}
           ${msg}
           ${ship ? `<div class="ship-opts">${ship.options.map((o, i) => `
             <label class="ship-opt"><input type="radio" name="ship" value="${i}" ${i === ship.index ? 'checked' : ''}>
@@ -244,6 +324,9 @@ async function viewCart() {
       cart.splice(Number(b.dataset.rm), 1); saveCart(); ship = null;
       if (!cart.length) return viewCart();
       Object.assign(r, await repriceCart()); render();
+    } else if (b.dataset.cep) {
+      document.getElementById('cep').value = b.dataset.cep;
+      document.getElementById('cep-form').requestSubmit();
     } else if (b.id === 'go') location.hash = '#/checkout';
   };
   cleanup = () => { app.onsubmit = app.onchange = app.onclick = null; };
@@ -256,69 +339,99 @@ async function viewCheckout() {
   if (!cart.length || !ship) { location.hash = '#/carrinho'; return; }
   const r = await repriceCart();
   const opt = ship.options[ship.index];
-  const saved = store.get('vq_buyer', {});
+  const c = me?.customer || null;
+  const saved = c ? { name: c.name, phone: c.phone } : store.get('vq_buyer', {});
   const v = (k, d = '') => esc(saved[k] ?? d);
+  const addrs = (me?.addresses || []).filter((a) => a.cep === digits(ship.cep));
+  let addressId = addrs[0]?.id || null; // endereço salvo escolhido (null = digitar novo)
+  let editCpf = !c?.hasCpf;
 
-  app.innerHTML = `
-    <p><a href="#/carrinho" class="muted">← Voltar ao carrinho</a></p>
-    <h1>Finalizar pedido</h1>
-    <form id="ck" class="two" novalidate>
-      <div class="panel">
-        <h3>Seus dados</h3>
-        <div class="grid-form">
-          <div class="field c6"><label for="name">Nome completo</label><input id="name" autocomplete="name" value="${v('name')}" required></div>
-          <div class="field c3"><label for="email">E-mail</label><input id="email" type="email" autocomplete="email" value="${v('email')}" required></div>
-          <div class="field c3"><label for="phone">Celular (WhatsApp)</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="(11) 99999-9999" value="${v('phone')}" required></div>
-          <div class="field c3"><label for="cpf">CPF</label><input id="cpf" inputmode="numeric" placeholder="000.000.000-00" value="${v('cpf')}" required></div>
-        </div>
-        <h3 style="margin-top:10px">Endereço de entrega</h3>
-        <div class="grid-form">
-          <div class="field c2"><label for="cep">CEP</label><input id="cep" value="${esc(ship.cep)}" readonly title="Para mudar o CEP, volte ao carrinho"></div>
-          <div class="field c4"><label for="street">Rua</label><input id="street" autocomplete="address-line1" value="${v('street')}" required></div>
-          <div class="field c2"><label for="number">Número</label><input id="number" value="${v('number')}" required></div>
-          <div class="field c4"><label for="complement">Complemento</label><input id="complement" autocomplete="address-line2" value="${v('complement')}"></div>
-          <div class="field c2"><label for="neighborhood">Bairro</label><input id="neighborhood" value="${v('neighborhood')}" required></div>
-          <div class="field c3"><label for="city">Cidade</label><input id="city" value="${v('city')}" required></div>
-          <div class="field c1"><label for="state">UF</label><input id="state" maxlength="2" value="${v('state')}" required></div>
-        </div>
-      </div>
-      <div class="panel">
-        <h3>Resumo</h3>
-        ${cart.map((l) => `<div class="sum"><span>${l.qty}× ${esc(l.name)} <small>(${esc(l.variant)})</small></span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
-        <div class="sum"><span>Frete · ${esc(opt.name)}</span><span>${brl(opt.price)}</span></div>
-        <div class="sum total"><span>Total</span><span>${brl(r.subtotal + opt.price)}</span></div>
-        <div id="ck-msg"></div>
-        <button class="btn block" id="pay" style="margin-top:14px">Gerar Pix</button>
-        <p class="muted center" style="font-size:.8rem;margin:10px 0 0">Na próxima tela aparecem o QR Code e o Pix Copia e Cola. Seus dados são usados apenas para pagamento e entrega.</p>
-      </div>
-    </form>`;
+  const addrForm = () => `
+    <div class="grid-form">
+      <div class="field c2"><label for="cep">CEP</label><input id="cep" value="${esc(ship.cep)}" readonly title="Para mudar o CEP, volte ao carrinho"></div>
+      <div class="field c4"><label for="street">Rua</label><input id="street" autocomplete="address-line1" value="${c ? '' : v('street')}" required></div>
+      <div class="field c2"><label for="number">Número</label><input id="number" value="${c ? '' : v('number')}" required></div>
+      <div class="field c4"><label for="complement">Complemento</label><input id="complement" autocomplete="address-line2" value="${c ? '' : v('complement')}"></div>
+      <div class="field c2"><label for="neighborhood">Bairro</label><input id="neighborhood" value="${c ? '' : v('neighborhood')}" required></div>
+      <div class="field c3"><label for="city">Cidade</label><input id="city" value="${c ? '' : v('city')}" required></div>
+      <div class="field c1"><label for="state">UF</label><input id="state" maxlength="2" value="${c ? '' : v('state')}" required></div>
+    </div>`;
 
-  // Preenche o endereço pelo CEP (ViaCEP, gratuito)
-  if (!saved.street || digits(saved.cep) !== digits(ship.cep)) {
-    fetch(`https://viacep.com.br/ws/${digits(ship.cep)}/json/`).then((x) => x.json()).then((a) => {
-      if (a.erro) return;
-      const set = (id, val) => { const el = document.getElementById(id); if (el && val && !el.value) el.value = val; };
-      set('street', a.logradouro); set('neighborhood', a.bairro); set('city', a.localidade); set('state', a.uf);
-      if (!document.getElementById('number').value) document.getElementById('number').focus();
-    }).catch(() => {});
+  function render() {
+    app.innerHTML = `
+      <p><a href="#/carrinho" class="muted">← Voltar ao carrinho</a></p>
+      <h1>Finalizar pedido</h1>
+      ${!c && loginEnabled ? `<div class="msg login-hint">Já comprou com a gente? <a href="#/entrar?volta=checkout"><b>Entre com seu e-mail</b></a> e seus dados vêm preenchidos.</div>` : ''}
+      <form id="ck" class="two" novalidate>
+        <div class="panel">
+          <h3>Seus dados</h3>
+          ${c ? `<p class="muted" style="margin-top:0">Comprando como <b>${esc(c.email)}</b></p>` : ''}
+          <div class="grid-form">
+            <div class="field c6"><label for="name">Nome completo</label><input id="name" autocomplete="name" value="${v('name')}" required></div>
+            ${c ? '' : `<div class="field c3"><label for="email">E-mail</label><input id="email" type="email" autocomplete="email" value="${v('email')}" required></div>`}
+            <div class="field c3"><label for="phone">Celular (WhatsApp)</label><input id="phone" inputmode="tel" autocomplete="tel" placeholder="(11) 99999-9999" value="${esc(fmtPhone(saved.phone))}" required></div>
+            ${editCpf
+              ? `<div class="field c3"><label for="cpf">CPF</label><input id="cpf" inputmode="numeric" placeholder="000.000.000-00" required></div>`
+              : `<div class="field c3"><label>CPF</label><div class="saved-val">${esc(c.cpfMasked)} <button type="button" class="link-btn" id="chg-cpf">alterar</button></div></div>`}
+          </div>
+          <h3 style="margin-top:10px">Endereço de entrega</h3>
+          ${addrs.length ? `<div class="ship-opts" style="margin-bottom:12px">${addrs.map((a) => `
+            <label class="ship-opt"><input type="radio" name="addr" value="${esc(a.id)}" ${addressId === a.id ? 'checked' : ''}>
+              <span class="grow">${esc(a.street)}, ${esc(a.number)}${a.complement ? ' · ' + esc(a.complement) : ''}<small>${esc(a.neighborhood)} · ${esc(a.city)}/${esc(a.state)}</small></span></label>`).join('')}
+            <label class="ship-opt"><input type="radio" name="addr" value="" ${addressId ? '' : 'checked'}><span class="grow">Outro endereço</span></label>
+          </div>` : ''}
+          <div id="addr-form" ${addressId ? 'hidden' : ''}>${addrForm()}</div>
+        </div>
+        <div class="panel">
+          <h3>Resumo</h3>
+          ${cart.map((l) => `<div class="sum"><span>${l.qty}× ${esc(l.name)} <small>(${esc(l.variant)})</small></span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
+          <div class="sum"><span>Frete · ${esc(opt.name)}</span><span>${brl(opt.price)}</span></div>
+          <div class="sum total"><span>Total</span><span>${brl(r.subtotal + opt.price)}</span></div>
+          <div id="ck-msg"></div>
+          <button class="btn block" id="pay" style="margin-top:14px">Gerar Pix</button>
+          <p class="muted center" style="font-size:.8rem;margin:10px 0 0">Na próxima tela aparecem o QR Code e o Pix Copia e Cola. Seus dados são usados apenas para pagamento e entrega.</p>
+        </div>
+      </form>`;
+    wire();
   }
-  const mask = (el, fn) => el.addEventListener('input', () => (el.value = fn(digits(el.value))));
-  mask(document.getElementById('cpf'), (d) => d.slice(0, 11).replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2'));
-  mask(document.getElementById('phone'), (d) => d.slice(0, 11).replace(/^(\d{2})(\d)/, '($1) $2').replace(/(\d{4,5})(\d{4})$/, '$1-$2'));
+
+  function wire() {
+    const mask = (el, fn) => el && el.addEventListener('input', () => (el.value = fn(digits(el.value))));
+    mask(document.getElementById('cpf'), (d) => d.slice(0, 11).replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2'));
+    mask(document.getElementById('phone'), (d) => d.slice(0, 11).replace(/^(\d{2})(\d)/, '($1) $2').replace(/(\d{4,5})(\d{4})$/, '$1-$2'));
+    // Preenche o endereço pelo CEP (ViaCEP, gratuito)
+    if (!addressId && (c || !saved.street || digits(saved.cep) !== digits(ship.cep))) {
+      fetch(`https://viacep.com.br/ws/${digits(ship.cep)}/json/`).then((x) => x.json()).then((a) => {
+        if (a.erro) return;
+        const set = (id, val) => { const el = document.getElementById(id); if (el && val && !el.value) el.value = val; };
+        set('street', a.logradouro); set('neighborhood', a.bairro); set('city', a.localidade); set('state', a.uf);
+      }).catch(() => {});
+    }
+  }
+  render();
+
+  app.onchange = (e) => {
+    if (e.target.name === 'addr') { addressId = e.target.value || null; document.getElementById('addr-form').hidden = !!addressId; if (!addressId) wire(); }
+  };
+  app.onclick = (e) => { if (e.target.id === 'chg-cpf') { editCpf = true; const keep = { name: document.getElementById('name').value, phone: document.getElementById('phone').value }; render(); document.getElementById('name').value = keep.name; document.getElementById('phone').value = keep.phone; document.getElementById('cpf').focus(); } };
 
   app.onsubmit = async (e) => {
     e.preventDefault();
-    const f = (id) => document.getElementById(id).value.trim();
-    const buyer = { name: f('name'), email: f('email'), phone: f('phone'), cpf: f('cpf'), cep: digits(ship.cep), street: f('street'), number: f('number'), complement: f('complement'), neighborhood: f('neighborhood'), city: f('city'), state: f('state').toUpperCase() };
+    const f = (id) => (document.getElementById(id)?.value || '').trim();
+    const buyer = { name: f('name'), phone: f('phone') };
+    if (!c) buyer.email = f('email');
+    if (editCpf) buyer.cpf = f('cpf');
+    if (!addressId) Object.assign(buyer, { cep: digits(ship.cep), street: f('street'), number: f('number'), complement: f('complement'), neighborhood: f('neighborhood'), city: f('city'), state: f('state').toUpperCase() });
     const msg = document.getElementById('ck-msg');
     const btn = document.getElementById('pay');
     btn.disabled = true; btn.textContent = 'Gerando Pix…'; msg.innerHTML = '';
     try {
-      const res = await api('/checkout', { method: 'POST', body: { buyer, items: cart.map(({ sku, qty }) => ({ sku, qty })), quoteId: ship.quoteId, shippingIndex: ship.index } });
-      const { cpf, ...keep } = buyer; store.set('vq_buyer', keep);
+      const res = await api('/checkout', { method: 'POST', body: { buyer, addressId, items: cart.map(({ sku, qty }) => ({ sku, qty })), quoteId: ship.quoteId, shippingIndex: ship.index } });
+      if (!c) { const { cpf, ...keep } = buyer; store.set('vq_buyer', keep); }
       const mine = store.get('vq_orders', []);
       mine.unshift({ id: res.orderId, t: res.token, at: Date.now() }); store.set('vq_orders', mine.slice(0, 30));
       cart = []; saveCart();
+      if (c) loadMe(); // atualiza endereços/dados salvos
       location.hash = `#/pedido/${res.orderId}?t=${res.token}`;
     } catch (err) {
       msg.innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
@@ -326,7 +439,7 @@ async function viewCheckout() {
       if (/frete|preços/i.test(err.message)) { store.del('vq_ship'); setTimeout(() => (location.hash = '#/carrinho'), 1800); }
     }
   };
-  cleanup = () => { app.onsubmit = null; };
+  cleanup = () => { app.onsubmit = app.onchange = app.onclick = null; };
 }
 
 // ---------- pedido / pagamento / acompanhamento ----------
@@ -346,10 +459,28 @@ async function viewOrder(id, params) {
   let timer = null; let poll = null;
   cleanup = () => { clearInterval(timer); clearTimeout(poll); app.onclick = null; };
 
+  app.innerHTML = '<div id="order-main"></div><div id="save-card"></div>';
+  const main = document.getElementById('order-main');
+  let saveShown = false;
+
+  // Convite para salvar os dados (fica fora da área que atualiza sozinha)
+  function showSaveCard(o) {
+    if (saveShown || me || !loginEnabled || ['expirado', 'cancelado', 'erro_pagamento'].includes(o.status)) return;
+    saveShown = true;
+    const card = document.getElementById('save-card');
+    card.innerHTML = `<div class="panel save-card"><h3>Compre mais rápido da próxima vez</h3><div id="save-login"></div></div>`;
+    mountLogin(document.getElementById('save-login'), {
+      order: { id, token: t },
+      intro: '<p class="muted" style="margin-top:0">Confirme seu e-mail com um código e guardamos seus dados e endereço. Na próxima compra, é só escolher a camiseta e gerar o Pix. Você também recebe os avisos do pedido por e-mail.</p>',
+      onDone: () => { card.innerHTML = '<div class="msg ok">Pronto! Seus dados foram salvos e você está conectado neste aparelho.</div>'; },
+    });
+  }
+
   async function load() {
     const o = await api(`/orders/${id}?t=${encodeURIComponent(t || '')}`);
     document.title = `Pedido ${o.id} · Vôlei de Quinta`;
     render(o);
+    showSaveCard(o);
     if (o.status === 'aguardando_pagamento') poll = setTimeout(load, o.paymentMethod === 'pix_direto' ? 15000 : 5000);
     else if (['pago', 'enviado_vavi'].includes(o.status)) poll = setTimeout(load, 20000);
   }
@@ -376,7 +507,7 @@ async function viewOrder(id, params) {
           ? '<span class="pulse"></span>Recebemos seu aviso! O organizador vai conferir o pagamento e esta página atualiza sozinha.'
           : '<span class="pulse"></span>Aguardando pagamento · válido até <b>' + new Date(o.pix.expiresAt * 1000).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) + '</b>'
         : '<span class="pulse"></span>Aguardando pagamento · expira em <span class="timer" id="timer">--:--</span>';
-      app.innerHTML = `
+      main.innerHTML = `
         <h1>Pague com Pix</h1>
         <p class="muted">Pedido <strong>${esc(o.id)}</strong>. ${direct
           ? 'Pague o valor <b>exato</b> abaixo. A confirmação é feita pelo organizador do grupo.'
@@ -405,7 +536,7 @@ async function viewOrder(id, params) {
     }
 
     if (o.status === 'expirado' || o.status === 'cancelado' || o.status === 'erro_pagamento') {
-      app.innerHTML = `<div class="empty panel"><img src="/assets/emblema.webp" alt=""><h2>${o.status === 'cancelado' ? (o.paymentMethod === 'pix_direto' ? 'Pedido cancelado' : 'Pagamento não aprovado') : 'Pix expirado'}</h2>
+      main.innerHTML = `<div class="empty panel"><img src="/assets/emblema.webp" alt=""><h2>${o.status === 'cancelado' ? (o.paymentMethod === 'pix_direto' ? 'Pedido cancelado' : 'Pagamento não aprovado') : 'Pix expirado'}</h2>
         <p class="muted">${o.status === 'cancelado' && o.paymentMethod === 'pix_direto' ? `O pedido <b>${esc(o.id)}</b> foi cancelado.` : `O pedido <b>${esc(o.id)}</b> não foi pago a tempo.`} Se você pagou, ${wa} com o comprovante.</p>
         <a class="btn" href="#/">Voltar para a loja</a></div>${summary}`;
       return;
@@ -419,7 +550,7 @@ async function viewOrder(id, params) {
       ? (VAVI_LABEL[o.vaviStatus] || 'Houve um problema com o pedido: a organização vai entrar em contato.')
       : o.status === 'confirmado' ? (VAVI_LABEL[o.vaviStatus] || 'Em produção')
       : 'Pagamento confirmado! Seu pedido foi enviado para produção.';
-    app.innerHTML = `
+    main.innerHTML = `
       <h1>Pedido ${esc(o.id)}</h1>
       <div class="msg ${problem ? 'err' : 'ok'}">${esc(statusText)}</div>
       <ol class="steps">${labels.map((l, i) => `<li class="${i + 1 <= step ? 'done' : i === step ? 'now' : ''}">${l}</li>`).join('')}</ol>
@@ -450,11 +581,13 @@ async function viewOrder(id, params) {
 // ---------- meus pedidos ----------
 async function viewMyOrders() {
   document.title = 'Meus pedidos · Vôlei de Quinta';
+  if (me) { location.hash = '#/conta'; return; }
   const mine = store.get('vq_orders', []);
   app.innerHTML = `
     <h1>Meus pedidos</h1>
     <div class="two">
       <div class="panel">
+        ${loginEnabled ? '<div class="msg login-hint" style="margin-top:0"><a href="#/entrar"><b>Entre com seu e-mail</b></a> para ver todos os seus pedidos, em qualquer aparelho.</div>' : ''}
         <h3>Pedidos feitos neste aparelho</h3>
         ${mine.length ? mine.map((o) => `<div class="sum"><a href="#/pedido/${esc(o.id)}?t=${esc(o.t)}">${esc(o.id)}</a><span>${new Date(o.at).toLocaleDateString('pt-BR')}</span></div>`).join('') : '<p class="muted">Nenhum pedido salvo neste aparelho.</p>'}
       </div>
@@ -474,4 +607,81 @@ async function viewMyOrders() {
     } catch (err) { document.getElementById('lk-msg').innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
   };
   cleanup = () => { app.onsubmit = null; };
+}
+
+// ---------- entrar ----------
+async function viewLogin(params) {
+  document.title = 'Entrar · Vôlei de Quinta';
+  const back = params.get('volta') === 'checkout' ? '#/checkout' : '#/conta';
+  if (me) { location.hash = back; return; }
+  app.innerHTML = `<div class="panel" style="max-width:420px;margin:10px auto">
+    <h1 style="font-size:1.8rem">Entrar</h1><div id="login-box"></div></div>`;
+  if (!loginEnabled) {
+    document.getElementById('login-box').innerHTML = '<p class="muted">O login ainda não está disponível. Você pode comprar normalmente sem conta.</p><a class="btn" href="#/">Ver camisetas</a>';
+    return;
+  }
+  mountLogin(document.getElementById('login-box'), {
+    email: store.get('vq_buyer', {}).email || '',
+    intro: '<p class="muted" style="margin-top:0">Sem senha: enviamos um código para o seu e-mail. Você fica conectado neste aparelho e seus dados ficam salvos para as próximas compras.</p>',
+    onDone: () => { toast('Pronto, você entrou!'); location.hash = back; },
+  });
+}
+
+// ---------- minha conta ----------
+const ORDER_STATUS = {
+  aguardando_pagamento: 'Aguardando Pix', pago: 'Pago', enviado_vavi: 'Pago · indo para produção', confirmado: 'Em andamento',
+  erro_vavi: 'Pago · em conferência', descartado_vavi: 'Em análise', expirado: 'Pix expirado', cancelado: 'Cancelado', erro_pagamento: 'Erro no pagamento',
+};
+async function viewAccount() {
+  document.title = 'Minha conta · Vôlei de Quinta';
+  if (!me) { location.hash = '#/entrar'; return; }
+  const orders = await api('/me/orders').catch(() => []);
+  const c = me.customer;
+  app.innerHTML = `
+    <h1>Minha conta</h1>
+    <div class="two">
+      <div>
+        <div class="panel">
+          <h3>Meus pedidos</h3>
+          ${orders.length ? orders.map((o) => `
+            <a class="order-row" href="#/pedido/${esc(o.id)}?t=${esc(o.token)}">
+              <span><b>${esc(o.id)}</b> <small class="muted">${new Date(o.createdAt * 1000).toLocaleDateString('pt-BR')}</small><br>
+              <small class="muted">${esc(o.items.join(', '))}</small></span>
+              <span style="text-align:right">${brl(o.total)}<br><small class="tag-mini">${esc(o.status === 'confirmado' && VAVI_LABEL[o.vaviStatus] ? VAVI_LABEL[o.vaviStatus] : ORDER_STATUS[o.status] || o.status)}</small></span>
+            </a>`).join('') : '<p class="muted">Você ainda não fez pedidos com este e-mail.</p><a class="btn" href="#/">Ver camisetas</a>'}
+        </div>
+      </div>
+      <div>
+        <form class="panel" id="prof">
+          <h3>Meus dados</h3>
+          <p class="muted" style="margin-top:0">${esc(c.email)}</p>
+          <div class="field"><label for="p-name">Nome completo</label><input id="p-name" value="${esc(c.name)}" autocomplete="name"></div>
+          <div class="field"><label for="p-phone">Celular (WhatsApp)</label><input id="p-phone" inputmode="tel" value="${esc(fmtPhone(c.phone))}" autocomplete="tel"></div>
+          <div class="field"><label for="p-cpf">CPF ${c.hasCpf ? `<small>(salvo: ${esc(c.cpfMasked)})</small>` : ''}</label><input id="p-cpf" inputmode="numeric" placeholder="${c.hasCpf ? 'deixe vazio para manter' : '000.000.000-00'}"></div>
+          <div id="p-msg"></div>
+          <button class="btn block">Salvar</button>
+        </form>
+        <div class="panel" style="margin-top:18px">
+          <h3>Endereços salvos</h3>
+          ${me.addresses.length ? me.addresses.map((a) => `
+            <div class="sum"><span>${esc(a.street)}, ${esc(a.number)}${a.complement ? ' · ' + esc(a.complement) : ''}<br><small>${esc(a.neighborhood)} · ${esc(a.city)}/${esc(a.state)} · ${esc(a.cep.replace(/(\d{5})(\d{3})/, '$1-$2'))}</small></span>
+            <button class="link-btn" data-del="${esc(a.id)}">remover</button></div>`).join('') : '<p class="muted">Os endereços usados nas compras ficam salvos aqui.</p>'}
+        </div>
+        <p class="center"><button class="btn ghost" id="logout">Sair desta conta</button></p>
+      </div>
+    </div>`;
+  app.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = (id) => document.getElementById(id).value.trim();
+    try {
+      me = { ...me, ...(await api('/me', { method: 'PUT', body: { name: f('p-name'), phone: f('p-phone'), cpf: f('p-cpf') } })) };
+      renderAccountLink(); toast('Dados salvos!'); viewAccount();
+    } catch (err) { document.getElementById('p-msg').innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
+  };
+  app.onclick = async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.del) { me = { ...me, ...(await api('/me/addresses/' + b.dataset.del, { method: 'DELETE' })) }; viewAccount(); }
+    if (b.id === 'logout') { await api('/auth/logout', { method: 'POST' }); me = null; renderAccountLink(); toast('Você saiu da conta.'); location.hash = '#/'; }
+  };
+  cleanup = () => { app.onsubmit = app.onclick = null; };
 }

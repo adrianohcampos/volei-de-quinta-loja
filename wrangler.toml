@@ -44,6 +44,8 @@ MP_API_BASE = "https://api.mercadopago.com"
 SYNC_INTERVAL_MIN = "60"
 # Validade do Pix do Mercado Pago (minutos)
 PIX_EXPIRATION_MIN = "30"
+# Remetente dos e-mails (código de login e avisos do pedido). O domínio precisa estar verificado no Resend.
+EMAIL_FROM = "Vôlei de Quinta <loja@acampos.com.br>"
 # Frete usado se a simulação da Vavi não responder
 SHIPPING_FALLBACK_PRICE = "25"
 # Peso estimado de cada camiseta embalada (kg), usado na cotação de frete
@@ -56,4 +58,5 @@ ALLOW_FACTORY_PICKUP = "false"
 #   VAVI_CLIENT_ID, VAVI_CLIENT_SECRET, ADMIN_KEY
 #   PIX_KEY, PIX_MERCHANT_NAME, PIX_MERCHANT_CITY   (modo pix_direto)
 #   CONTACT_WHATSAPP                                (opcional)
+#   RESEND_API_KEY                                  (login por e-mail e avisos do pedido)
 #   MP_ACCESS_TOKEN                                 (só no modo mercadopago)

@@ -219,3 +219,15 @@ img.placeholder { object-fit: contain !important; padding: 18%; opacity: .35; ba
   .topbar nav a:not(.cart-link) { font-size: .85rem; }
 }
 @media (max-width: 420px) { .brand small { display: none; } .brand b { font-size: 1.05rem; } .brand img { width: 36px; } .topbar nav { gap: 12px; } }
+
+/* Conta do cliente */
+.login-hint { background: rgba(111,182,236,.10); border: 1px solid rgba(111,182,236,.35); color: var(--text); }
+.login-hint a { color: var(--gold); }
+.saved-val { padding: 11px 0; font-weight: 600; }
+.chip { background: var(--navy-900); color: var(--text); border: 1.5px solid var(--navy-600); border-radius: 999px; padding: 6px 12px; font-size: .82rem; cursor: pointer; }
+.chip:hover { border-color: var(--gold); color: var(--gold); }
+.save-card { margin-top: 18px; border-color: rgba(244,180,26,.45); background: linear-gradient(135deg, rgba(244,180,26,.08), transparent 60%), var(--navy-700); }
+.order-row { display: flex; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--navy-600); text-decoration: none; color: var(--text); }
+.order-row:last-child { border-bottom: 0; }
+.order-row:hover b { color: var(--gold); }
+.tag-mini { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: var(--navy-600); font-size: .72rem; }

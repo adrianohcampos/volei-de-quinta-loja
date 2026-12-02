@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS orders (
   tracking_url    TEXT,
   carrier         TEXT,
   payment_method  TEXT,               -- pix_direto | mercadopago
-  customer_reported_at INTEGER        -- cliente clicou em "Já paguei" (Pix direto)
+  customer_reported_at INTEGER,       -- cliente clicou em "Já paguei" (Pix direto)
+  notified        TEXT                -- avisos por e-mail já enviados (pago,producao,enviado,entregue)
 );
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_vavi_order ON orders(vavi_order_id);
@@ -85,3 +86,48 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   source      TEXT,
   received_at INTEGER
 );
+
+-- Contas de cliente (login por e-mail + código) e endereços salvos
+CREATE TABLE IF NOT EXISTS customers (
+  id         TEXT PRIMARY KEY,
+  email      TEXT NOT NULL UNIQUE,
+  name       TEXT,
+  phone      TEXT,
+  cpf        TEXT,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS addresses (
+  id           TEXT PRIMARY KEY,
+  customer_id  TEXT NOT NULL,
+  cep          TEXT,
+  street       TEXT,
+  number       TEXT,
+  complement   TEXT,
+  neighborhood TEXT,
+  city         TEXT,
+  state        TEXT,
+  created_at   INTEGER,
+  last_used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_addresses_customer ON addresses(customer_id);
+
+CREATE TABLE IF NOT EXISTS login_codes (
+  email        TEXT PRIMARY KEY,
+  code_hash    TEXT,
+  expires_at   INTEGER,
+  attempts     INTEGER DEFAULT 0,
+  last_sent_at INTEGER,
+  window_start INTEGER,
+  sends        INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash   TEXT PRIMARY KEY,
+  customer_id  TEXT NOT NULL,
+  created_at   INTEGER,
+  expires_at   INTEGER,
+  last_seen_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_customer ON sessions(customer_id);

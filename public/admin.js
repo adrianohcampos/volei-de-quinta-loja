@@ -55,6 +55,7 @@ async function render(flash = '') {
         ${direct
           ? `<div class="sum"><span>Pix direto</span><span class="tag ${st.pixDireto.startsWith('FALTANDO') ? 'warn' : 'ok'}">${esc(st.pixDireto)}</span></div>`
           : `<div class="sum"><span>Mercado Pago</span><span class="tag ${st.mercadoPago === 'configurado' ? 'ok' : 'warn'}">${esc(st.mercadoPago)}</span></div>`}
+        <div class="sum"><span>E-mail (login e avisos)</span><span class="tag ${st.email.startsWith('ativo') ? 'ok' : 'warn'}">${esc(st.email)}</span></div>
         <div class="sum"><span>Webhook Vavi</span><span class="tag ${st.webhookConfigured ? 'ok' : 'warn'}">${st.webhookConfigured ? 'configurado' : 'pendente'}</span></div>
         <div class="sum"><span>Última sincronização</span><span>${dt(st.lastSync)}</span></div>
         <div class="row" style="margin-top:12px">
@@ -67,6 +68,7 @@ async function render(flash = '') {
         <h3>Diagnóstico</h3>
         <p class="muted" style="font-size:.8rem;margin:0">Resultado da última sincronização:</p>
         <pre>${esc(JSON.stringify(st.lastSyncStats, null, 1) || '—')}</pre>
+        ${st.lastEmailError ? `<p class="muted" style="font-size:.8rem;margin:0">Último erro de envio de e-mail:</p><pre>${esc(st.lastEmailError)}</pre>` : ''}
         <p class="muted" style="font-size:.8rem;margin:0">Resposta bruta da última cotação de frete da Vavi:</p>
         <pre>${esc(st.lastSimulateRaw || '—')}</pre>
         <p class="muted" style="font-size:.8rem;margin:0">Resposta bruta da Vavi: lista do catálogo (2 primeiros itens)</p>

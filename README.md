@@ -28,6 +28,8 @@ Você escolhe uma no `wrangler.toml` (`PAYMENT_MODE`) e pode trocar quando quise
 | **Pix** | Gera o QR Code e o Pix Copia e Cola do pedido. |
 | **Pedido na Vavi** | Com o pagamento confirmado, envia o pedido para a Vavi com o SKU de cada variação. |
 | **Acompanhamento** | Os webhooks da Vavi atualizam a página do pedido: em produção, a caminho (com rastreio) e entregue. |
+| **Conta do cliente** | Login sem senha: o cliente digita o e-mail, recebe um código de 6 números e fica conectado por 1 ano (renovado a cada visita). Nome, telefone, CPF e endereços ficam salvos, e a próxima compra é só escolher a camiseta e gerar o Pix. Comprar sem conta continua possível. |
+| **Avisos por e-mail** | O cliente recebe um e-mail em cada etapa: pagamento confirmado, em produção, enviado (com código de rastreio) e entregue. |
 
 **Tarefas manuais do organizador:**
 1. **Só no Pix direto:** conferir o extrato e clicar em **Marcar como pago** no painel.
@@ -101,6 +103,7 @@ No Worker: **Settings → Variables and Secrets → Add**. Escolha o tipo **Secr
 | `PIX_MERCHANT_NAME` | Nome do titular da conta (sem acento, até 25 letras) |
 | `PIX_MERCHANT_CITY` | Cidade do titular (sem acento, até 15 letras) |
 | `CONTACT_WHATSAPP` | WhatsApp do organizador, só números com DDI (ex.: `5511999998888`). Opcional. |
+| `RESEND_API_KEY` | Chave do Resend, para o login por e-mail e os avisos do pedido (veja o passo 5.1). Sem ela, a loja funciona normalmente, só sem login e sem e-mails. |
 | `MP_ACCESS_TOKEN` | Só no modo Mercado Pago |
 
 A chave Pix, o nome e o WhatsApp ficam como segredos (e não no `wrangler.toml`) porque o repositório é público.
@@ -115,6 +118,19 @@ Formato da chave Pix:
 | Chave aleatória | Exatamente como o banco mostra |
 
 Cada segredo salvo já vale na hora (a Cloudflare publica uma nova versão sozinha).
+
+### 5.1. Ligar o login e os e-mails (Resend, grátis)
+
+O plano grátis do Resend envia até 100 e-mails por dia (3.000 por mês). A loja reserva parte desse limite para os códigos de login, para que os avisos de pedido nunca bloqueiem quem quer entrar.
+
+1. Crie uma conta em [resend.com](https://resend.com).
+2. **Domains → Add Domain** → `acampos.com.br`. O Resend mostra alguns registros DNS (MX, TXT/SPF e DKIM).
+3. Se o DNS do domínio estiver na Cloudflare: **Websites → acampos.com.br → DNS → Records** e adicione exatamente os registros mostrados. Em poucos minutos o Resend marca o domínio como **Verified**.
+4. **API Keys → Create API Key** (permissão *Sending access*). Copie a chave (começa com `re_`).
+5. No Worker, cadastre o segredo **`RESEND_API_KEY`** com essa chave.
+6. O remetente está no `wrangler.toml` como `EMAIL_FROM = "Vôlei de Quinta <loja@acampos.com.br>"`. Pode trocar o `loja@` por qualquer endereço do domínio verificado.
+
+Para conferir, abra o painel e veja **"E-mail (login e avisos)"** como *ativo*. Depois clique em **Entrar** na loja e peça um código para o seu e-mail. Se algo falhar, o painel mostra o último erro de envio em *Diagnóstico*.
 
 ### 6. Ligar os avisos da Vavi (uma vez)
 
@@ -174,6 +190,9 @@ Commits em outras branches não publicam nada, a menos que você ative *non-prod
 
 ## Mudanças no banco
 
+**Atualização de contas (dezembro/2026):** quem criou o banco antes do login por e-mail precisa rodar **uma vez**, no Console do D1, o conteúdo de [`migrations/0003_contas.console.sql`](migrations/0003_contas.console.sql) (abra, clique em *Raw*, copie a linha inteira e execute). Ele cria as tabelas de clientes, endereços e sessões. Sem isso, o login dá erro.
+
+
 Quando uma atualização trouxer um arquivo novo em `migrations/`, rode uma única vez, no **Console** do banco D1, a versão `.console.sql` dele (uma linha, sem comentários), como no passo 3. Instalações novas não precisam: o `schema.sql` já está atualizado.
 
 ## Testar no seu computador (opcional)
@@ -201,10 +220,15 @@ npm run dev                      # http://localhost:8787
 | Publicação falhou | Abra o build e veja o log. Erros comuns: `database_id` inválido no `wrangler.toml`, ou o nome do Worker diferente do `name` do `wrangler.toml`. |
 | Frete sempre "Entrega padrão R$ 25" | A resposta da cotação da Vavi veio num formato não reconhecido. O painel mostra a resposta bruta em "Diagnóstico"; me mande esse texto que ajusto a leitura. |
 | "Não foi possível gerar o Pix" (Mercado Pago) | Falta chave Pix na conta do Mercado Pago, o token é de teste, ou o e-mail do comprador é o mesmo da conta vendedora. |
+| Login: "ainda não foi configurado" | Falta o segredo `RESEND_API_KEY` (passo 5.1). |
+| Login: "Não conseguimos enviar o e-mail" | Domínio ainda não verificado no Resend, ou `EMAIL_FROM` com um domínio diferente do verificado. Veja o erro em *Diagnóstico* no painel. |
+| Login: erro "no such table: login_codes" | Falta rodar a migração `0003_contas.console.sql` (seção *Mudanças no banco*). |
+| Código não chega | Confira a caixa de spam. O mesmo e-mail só pode pedir um código por minuto, e até 5 por hora. |
 | Status não muda após converter na Vavi | Webhook não configurado: refaça o passo 6. |
 
 ## Custos
 
+- **Resend (e-mails):** grátis até 100 por dia.
 - **Cloudflare Workers + D1:** grátis (até 100 mil requisições por dia, sobra para um grupo).
 - **Endereço `.workers.dev`:** grátis.
 - **Pix direto:** sem taxa (pessoa física normalmente não paga para receber Pix; confira com o seu banco).
@@ -221,11 +245,13 @@ src/
   catalog.js                sincronização do catálogo Vavi
   orders.js                 frete, checkout, pagamento, envio à Vavi, webhooks
   pix.js                    Pix direto (código copia e cola + QR Code)
+  auth.js                   login por e-mail + código, sessão, perfil e endereços
+  email.js                  envio pelo Resend: código de login e avisos do pedido
   mercadopago.js            Pix do Mercado Pago
   vavi.js                   cliente da API Vavi
 schema.sql                  tabelas do banco (versão comentada)
 schema.console.sql          a mesma coisa em uma linha, para colar no Console do D1
-migrations/                 atualizações do banco (só para instalações antigas)
+migrations/                 atualizações do banco (rodar a versão .console.sql no Console do D1)
 wrangler.toml               configuração (sem segredos: o repositório é público)
 ```
 
@@ -236,3 +262,8 @@ wrangler.toml               configuração (sem segredos: o repositório é púb
 - **Mercado Pago:** o pagamento é confirmado consultando o próprio Mercado Pago, nunca pelo conteúdo do aviso.
 - Os webhooks da Vavi são validados por assinatura HMAC, e eventos repetidos são ignorados.
 - Cada pedido tem um link secreto. O CPF não aparece na página do cliente.
+- **Login:**
+  - O código vale 10 minutos e aceita 5 tentativas; o mesmo e-mail pede no máximo 1 código por minuto e 5 por hora.
+  - A sessão fica num cookie `HttpOnly`, que o código da página não consegue ler, e o banco guarda só o *hash* da sessão.
+  - Quem compra sem login não consegue ver nem usar dados salvos de outra pessoa, mesmo sabendo o e-mail dela.
+  - O CPF salvo aparece sempre mascarado.

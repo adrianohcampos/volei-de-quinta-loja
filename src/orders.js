@@ -4,6 +4,8 @@ import { priceItems } from './catalog.js';
 import { simulateShipping, createIntegrationOrder } from './vavi.js';
 import { createPixPayment, getPayment, webhookKey } from './mercadopago.js';
 import { pixConfig, buildPixPayload, qrSvgDataUrl } from './pix.js';
+import { notifyOrder } from './email.js';
+import { getAddress, rememberAddress, updateProfile } from './auth.js';
 import {
   HttpError, nowSec, num, round2, onlyDigits, clean, isValidCPF, randomId, randomToken, parseJSON, formatCep,
 } from './util.js';
@@ -112,8 +114,22 @@ function validateBuyer(b = {}) {
   return buyer;
 }
 
-export async function createCheckout(env, origin, body) {
-  const buyer = validateBuyer(body.buyer);
+export async function createCheckout(env, origin, body, session = null) {
+  let raw = { ...(body.buyer || {}) };
+  const customer = session?.customer || null;
+  if (customer) {
+    // Logado: e-mail é sempre o da conta; o que não vier no formulário sai do perfil salvo
+    raw.email = customer.email;
+    if (!raw.name) raw.name = customer.name;
+    if (!raw.phone) raw.phone = customer.phone;
+    if (!raw.cpf) raw.cpf = customer.cpf;
+    if (body.addressId) {
+      const a = await getAddress(env, customer.id, body.addressId);
+      if (!a) throw new HttpError(400, 'Endereço salvo não encontrado.');
+      raw = { ...raw, cep: a.cep, street: a.street, number: a.number, complement: a.complement, neighborhood: a.neighborhood, city: a.city, state: a.state };
+    }
+  }
+  const buyer = validateBuyer(raw);
   const priced = await priceItems(env, body.items);
   if (!priced.lines.length) throw new HttpError(400, 'Carrinho vazio ou produtos indisponíveis.');
   if (priced.lines.length !== (body.items || []).length) {
@@ -130,6 +146,11 @@ export async function createCheckout(env, origin, body) {
   const option = parseJSON(quote.options, [])[Number(body.shippingIndex)];
   if (!option) throw new HttpError(400, 'Escolha uma opção de frete.');
 
+  await setSetting(env, 'site_origin', origin);
+  if (customer) {
+    await updateProfile(env, customer, { name: buyer.name, phone: buyer.phone, cpf: buyer.cpf });
+    await rememberAddress(env, customer.id, buyer);
+  }
   const mode = paymentMode(env);
   let total = round2(priced.subtotal + option.price);
   const id = 'VQ' + randomId(7);
@@ -220,7 +241,9 @@ export async function markPaidManually(env, id) {
     .bind(nowSec(), nowSec(), id)
     .run();
   if ((res.meta?.changes ?? 0) === 0) throw new HttpError(400, 'Pedido não está aguardando Pix direto.');
-  return sendOrderToVavi(env, await getOrder(env, id));
+  const sent = await sendOrderToVavi(env, await getOrder(env, id));
+  await notifyOrder(env, id, 'pago');
+  return sent;
 }
 
 export async function cancelManually(env, id) {
@@ -249,7 +272,10 @@ export async function applyPayment(env, order, payment) {
     )
       .bind(nowSec(), nowSec(), order.id)
       .run();
-    if ((res.meta?.changes ?? 0) > 0) await sendOrderToVavi(env, await getOrder(env, order.id));
+    if ((res.meta?.changes ?? 0) > 0) {
+      await sendOrderToVavi(env, await getOrder(env, order.id));
+      await notifyOrder(env, order.id, 'pago');
+    }
   } else if (['rejected', 'cancelled', 'refunded', 'charged_back'].includes(status)) {
     if (order.status === 'aguardando_pagamento') {
       await updateOrder(env, order.id, { status: status === 'cancelled' ? 'expirado' : 'cancelado' });
@@ -401,6 +427,13 @@ export async function handleVaviEvent(env, evt) {
       return { ignored: evt.eventType };
   }
   await updateOrder(env, order.id, f);
+
+  // Avisos por e-mail ao cliente (cada um é enviado uma vez só)
+  const vs = String(f.vavi_status || '');
+  if (['Delivered', 'Attended'].includes(vs)) await notifyOrder(env, order.id, 'entregue');
+  else if (evt.eventType === 'order.tracking' && (f.tracking_code || ['Transit', 'Dispatch'].includes(vs))) await notifyOrder(env, order.id, 'enviado');
+  else if (['Transit', 'Dispatch'].includes(vs)) await notifyOrder(env, order.id, 'enviado');
+  else if (['Production', 'ProductionQueue'].includes(vs)) await notifyOrder(env, order.id, 'producao');
   return { ok: true };
 }
 

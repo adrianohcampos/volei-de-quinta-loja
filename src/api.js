@@ -8,6 +8,11 @@ import {
   paymentMode, reportPaid, markPaidManually, cancelManually,
 } from './orders.js';
 import { pixConfig } from './pix.js';
+import {
+  requestCode, verifyCode, getSession, requireSession, sessionCookie, logout, profile, updateProfile,
+  deleteAddress, importFromOrder,
+} from './auth.js';
+import { emailEnabled } from './email.js';
 import { webhookKey } from './mercadopago.js';
 import {
   getToken, getCustomerId, listWebhooks, createWebhook, regenerateWebhookSecret, pingWebhook,
@@ -125,6 +130,8 @@ async function admin(path, request, env, url) {
       lastSyncStats: parseJSON(await getSetting(env, 'last_sync_stats'), null),
       webhookConfigured: !!(await getSetting(env, 'vavi_webhook_secret')),
       lastSimulateRaw: await getSetting(env, 'last_simulate_raw'),
+      email: emailEnabled(env) ? `ativo · remetente ${env.EMAIL_FROM || 'onboarding@resend.dev'}` : 'desligado (falta RESEND_API_KEY)',
+      lastEmailError: await getSetting(env, 'last_email_error'),
       lastCatalogRaw: await getSetting(env, 'last_catalog_raw'),
       lastDesignRaw: await getSetting(env, 'last_design_raw'),
       mpWebhookUrl: `${env.PUBLIC_URL || url.origin}/api/webhooks/mercadopago?k=${await webhookKey(env)}`,
@@ -201,7 +208,75 @@ export async function onRequest(context) {
       return json(await priceItems(env, body.items));
     }
     if (path === '/shipping' && m === 'POST') return json(await quoteShipping(env, await readJson(request)));
-    if (path === '/checkout' && m === 'POST') return json(await createCheckout(env, url.origin, await readJson(request)), 201);
+    if (path === '/checkout' && m === 'POST') {
+      const session = await getSession(env, request);
+      return json(await createCheckout(env, url.origin, await readJson(request), session), 201);
+    }
+
+    // ---------- conta do cliente ----------
+    // O e-mail pode vir digitado ou de um pedido (orderId + token do link do pedido)
+    const emailFrom = async (b) => {
+      if (b.orderId && b.token) {
+        const o = await getOrder(env, String(b.orderId));
+        if (!o || !safeEqual(o.access_token, String(b.token))) throw new HttpError(404, 'Pedido não encontrado.');
+        return o.email;
+      }
+      return b.email;
+    };
+    if (path === '/auth/request-code' && m === 'POST') {
+      const b = await readJson(request);
+      await setSetting(env, 'site_origin', url.origin);
+      const r = await requestCode(env, await emailFrom(b));
+      return json({ sent: true, emailMasked: r.email.replace(/^(.{2})[^@]*(@.*)$/, '$1•••$2') });
+    }
+    if (path === '/auth/verify' && m === 'POST') {
+      const b = await readJson(request);
+      const { token, customer } = await verifyCode(env, await emailFrom(b), b.code);
+      if (b.orderId && b.token) { b.importOrderId = b.orderId; b.importToken = b.token; }
+      let c = customer;
+      if (b.importOrderId && b.importToken) {
+        const o = await getOrder(env, String(b.importOrderId));
+        if (o && safeEqual(o.access_token, String(b.importToken))) {
+          await importFromOrder(env, customer, o).catch(() => {});
+          c = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(customer.id).first();
+        }
+      }
+      return json(await profile(env, c), 200, { 'set-cookie': sessionCookie(request, token) });
+    }
+    if (path === '/auth/logout' && m === 'POST') {
+      await logout(env, request);
+      return json({ ok: true }, 200, { 'set-cookie': sessionCookie(request, '0'.repeat(32), 0) });
+    }
+    if (path === '/me' && m === 'GET') {
+      const s = await getSession(env, request);
+      if (!s) return json({ customer: null, loginEnabled: emailEnabled(env) });
+      return json({ ...(await profile(env, s.customer)), loginEnabled: true }, 200, s.renew ? { 'set-cookie': sessionCookie(request, s.token) } : {});
+    }
+    if (path === '/me' && m === 'PUT') {
+      const s = await requireSession(env, request);
+      const c = await updateProfile(env, s.customer, await readJson(request));
+      return json(await profile(env, c));
+    }
+    mm = path.match(/^\/me\/addresses\/(A[A-Z0-9]+)$/);
+    if (mm && m === 'DELETE') {
+      const s = await requireSession(env, request);
+      await deleteAddress(env, s.customer.id, mm[1]);
+      return json(await profile(env, s.customer));
+    }
+    if (path === '/me/orders' && m === 'GET') {
+      const s = await requireSession(env, request);
+      const { results } = await env.DB.prepare(
+        'SELECT id, access_token, created_at, status, vavi_status, total, items, tracking_code FROM orders WHERE email = ? ORDER BY created_at DESC LIMIT 50'
+      )
+        .bind(s.customer.email)
+        .all();
+      return json(
+        (results || []).map((o) => ({
+          id: o.id, token: o.access_token, createdAt: o.created_at, status: o.status, vaviStatus: o.vavi_status,
+          total: o.total, items: parseJSON(o.items, []).map((l) => `${l.qty}× ${l.name}`), tracking: o.tracking_code,
+        }))
+      );
+    }
 
     mm = path.match(/^\/orders\/([A-Z0-9]+)$/);
     if (mm && m === 'GET') {

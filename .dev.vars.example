@@ -8,3 +8,5 @@ PIX_MERCHANT_CITY=Sao Paulo
 CONTACT_WHATSAPP=5511999998888
 # Só no modo Mercado Pago (use a credencial de TESTE aqui):
 # MP_ACCESS_TOKEN=TEST-0000000000000000-000000-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-000000000
+# Login por e-mail e avisos do pedido (resend.com):
+# RESEND_API_KEY=re_xxxxxxxxxxxxxxxx
