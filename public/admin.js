@@ -1,0 +1,125 @@
+// Painel do organizador: status das integrações, sincronização, webhook e pedidos
+const root = document.getElementById('adm');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const dt = (s) => (s ? new Date(s * 1000).toLocaleString('pt-BR') : '—');
+let key = sessionStorage.getItem('vq_admin') || '';
+
+async function api(path, method = 'GET') {
+  const res = await fetch('/api/admin' + path, { method, headers: { authorization: `Bearer ${key}` } });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { sessionStorage.removeItem('vq_admin'); key = ''; login('Chave inválida.'); throw new Error('401'); }
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function login(msg = '') {
+  root.innerHTML = `<form class="panel" id="login" style="max-width:380px;margin:40px auto">
+    <h2>Entrar no painel</h2>${msg ? `<div class="msg err">${esc(msg)}</div>` : ''}
+    <div class="field"><label for="k">ADMIN_KEY</label><input id="k" type="password" autocomplete="current-password" required></div>
+    <button class="btn block">Entrar</button></form>`;
+  document.getElementById('login').onsubmit = (e) => {
+    e.preventDefault();
+    key = document.getElementById('k').value.trim();
+    try { sessionStorage.setItem('vq_admin', key); } catch {}
+    render();
+  };
+}
+
+const STATUS = {
+  aguardando_pagamento: ['Aguardando Pix', ''], pago: ['Pago, enviando à Vavi', 'gold'], enviado_vavi: ['Rascunho na Vavi: CONVERTER NO PORTAL', 'gold'],
+  confirmado: ['Na Vavi', 'ok'], erro_vavi: ['Erro ao enviar à Vavi', 'warn'], descartado_vavi: ['Descartado na Vavi: reembolsar', 'warn'],
+  expirado: ['Pix expirado', ''], cancelado: ['Cancelado', ''], erro_pagamento: ['Erro no Pix', 'warn'],
+};
+
+async function render(flash = '') {
+  if (!key) return login();
+  root.innerHTML = '<div class="loading">Carregando…</div>';
+  let st, orders;
+  try { [st, orders] = await Promise.all([api('/status'), api('/orders')]); } catch (e) { if (e.message !== '401') root.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
+  const todo = orders.filter((o) => ['enviado_vavi', 'erro_vavi', 'descartado_vavi', 'pago'].includes(o.rawStatus) || (o.rawStatus === 'aguardando_pagamento' && o.customerReportedAt));
+  const direct = st.paymentMode === 'pix_direto';
+  root.innerHTML = `
+    ${flash}
+    <div class="kpis">
+      <div class="panel kpi">Produtos à venda<b>${st.counts.products}</b></div>
+      <div class="panel kpi">Variações<b>${st.counts.variations}</b></div>
+      <div class="panel kpi">Pedidos<b>${st.counts.orders}</b></div>
+      <div class="panel kpi">Precisam de você<b>${todo.length}</b></div>
+    </div>
+    <div class="two">
+      <div class="panel">
+        <h3>Integrações</h3>
+        <div class="sum"><span>Vavi (login)</span><span class="tag ${st.vavi === 'ok' ? 'ok' : 'warn'}">${esc(st.vavi)}</span></div>
+        <div class="sum"><span>Forma de pagamento</span><span class="tag gold">${direct ? 'Pix direto (confirmação manual)' : 'Mercado Pago (automático)'}</span></div>
+        ${direct
+          ? `<div class="sum"><span>Pix direto</span><span class="tag ${st.pixDireto.startsWith('FALTANDO') ? 'warn' : 'ok'}">${esc(st.pixDireto)}</span></div>`
+          : `<div class="sum"><span>Mercado Pago</span><span class="tag ${st.mercadoPago === 'configurado' ? 'ok' : 'warn'}">${esc(st.mercadoPago)}</span></div>`}
+        <div class="sum"><span>Webhook Vavi</span><span class="tag ${st.webhookConfigured ? 'ok' : 'warn'}">${st.webhookConfigured ? 'configurado' : 'pendente'}</span></div>
+        <div class="sum"><span>Última sincronização</span><span>${dt(st.lastSync)}</span></div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn sm" data-act="sync">Sincronizar catálogo agora</button>
+          <button class="btn sm ghost" data-act="setup-webhook">${st.webhookConfigured ? 'Reconfigurar' : 'Configurar'} webhook Vavi</button>
+          ${st.webhookConfigured ? '<button class="btn sm ghost" data-act="ping-webhook">Testar webhook</button>' : ''}
+        </div>
+      </div>
+      <div class="panel">
+        <h3>Diagnóstico</h3>
+        <p class="muted" style="font-size:.8rem;margin:0">Resultado da última sincronização:</p>
+        <pre>${esc(JSON.stringify(st.lastSyncStats, null, 1) || '—')}</pre>
+        <p class="muted" style="font-size:.8rem;margin:0">Resposta bruta da última cotação de frete da Vavi:</p>
+        <pre>${esc(st.lastSimulateRaw || '—')}</pre>
+      </div>
+    </div>
+    <div class="panel" style="margin-top:18px">
+      <h3>Pedidos</h3>
+      ${direct ? `<p class="muted" style="font-size:.85rem"><b>Pix direto:</b> confira no extrato do banco um Pix com o <b>valor exato</b> do pedido (os centavos identificam cada um) e clique em <b>Marcar como pago</b>. O pedido segue sozinho para a Vavi.</p>` : ''}
+      <p class="muted" style="font-size:.85rem">Pedidos com <span class="tag gold">CONVERTER NO PORTAL</span> já foram pagos e estão como rascunho no portal da Vavi. Entre no portal, confira o frete e converta em pedido de produção.</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Pedido</th><th>Data</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Status</th><th></th></tr></thead>
+        <tbody>${orders.map((o) => {
+          const [label, cls] = STATUS[o.rawStatus] || [o.rawStatus, ''];
+          return `<tr>
+            <td><a href="/#/pedido/${esc(o.id)}?t=${esc(o.accessToken)}" target="_blank">${esc(o.id)}</a>${o.nsu ? `<br><small class="muted">${esc(o.nsu)}</small>` : ''}</td>
+            <td>${dt(o.createdAt)}</td>
+            <td>${esc(o.buyer.name)}<br><small class="muted">${esc(o.buyer.phone)} · ${esc(o.buyer.city)}/${esc(o.buyer.state)}</small></td>
+            <td>${o.items.map((l) => `${l.qty}× ${esc(l.name)}`).join('<br>')}</td>
+            <td>${brl(o.total)}<br><small class="muted">frete ${brl(o.shipping.amount)}</small></td>
+            <td><span class="tag ${cls}">${esc(label)}</span>${o.rawStatus === 'aguardando_pagamento' && o.customerReportedAt ? `<br><span class="tag gold" style="margin-top:4px">Cliente avisou que pagou · ${dt(o.customerReportedAt)}</span>` : ''}<br><small class="muted">${o.paymentMethod === 'pix_direto' ? 'Pix direto' : 'Mercado Pago'}</small>${o.vaviStatus ? `<br><small class="muted">Vavi: ${esc(o.vaviStatus)}</small>` : ''}${o.tracking ? `<br><small>${esc(o.tracking.code)}</small>` : ''}${o.vaviError ? `<br><small style="color:var(--err)">${esc(o.vaviError)}</small>` : ''}</td>
+            <td>${['pago', 'erro_vavi'].includes(o.rawStatus) ? `<button class="btn sm" data-act="resend" data-id="${esc(o.id)}">Reenviar à Vavi</button>` : ''}
+                ${o.paymentMethod === 'pix_direto' && ['aguardando_pagamento', 'expirado', 'cancelado'].includes(o.rawStatus) ? `<button class="btn sm" data-act="mark-paid" data-id="${esc(o.id)}" data-total="${esc(brl(o.total))}">Marcar como pago</button>` : ''}
+                ${o.paymentMethod !== 'pix_direto' && ['aguardando_pagamento', 'expirado'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="check" data-id="${esc(o.id)}">Checar Pix</button>` : ''}
+                ${['aguardando_pagamento', 'expirado'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="cancel" data-id="${esc(o.id)}" style="margin-top:4px">Cancelar</button>` : ''}</td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="7" class="muted">Nenhum pedido ainda.</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
+}
+
+root.addEventListener('click', async (e) => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  b.disabled = true; const old = b.textContent; b.textContent = '…';
+  try {
+    let r;
+    const act = b.dataset.act;
+    if (act === 'sync') r = await api('/sync', 'POST');
+    if (act === 'setup-webhook') r = await api('/setup-webhook', 'POST');
+    if (act === 'ping-webhook') r = await api('/ping-webhook', 'POST');
+    if (act === 'resend') r = await api(`/orders/${b.dataset.id}/resend`, 'POST');
+    if (act === 'check') r = await api(`/orders/${b.dataset.id}/check-payment`, 'POST');
+    if (act === 'mark-paid') {
+      if (!confirm(`Confirma que o Pix de ${b.dataset.total} do pedido ${b.dataset.id} caiu na conta? O pedido será enviado para a Vavi.`)) return;
+      r = await api(`/orders/${b.dataset.id}/mark-paid`, 'POST');
+    }
+    if (act === 'cancel') {
+      if (!confirm(`Cancelar o pedido ${b.dataset.id}?`)) return;
+      r = await api(`/orders/${b.dataset.id}/cancel`, 'POST');
+    }
+    render(`<div class="msg ok">Feito: <code>${esc(JSON.stringify(r))}</code></div>`);
+  } catch (err) {
+    if (err.message !== '401') render(`<div class="msg err">${esc(err.message)}</div>`);
+  } finally { b.disabled = false; b.textContent = old; }
+});
+document.getElementById('logout').onclick = (e) => { e.preventDefault(); sessionStorage.removeItem('vq_admin'); key = ''; login(); };
+render();

@@ -1,0 +1,46 @@
+# Configuração do projeto no Cloudflare Pages
+name = "volei-de-quinta-loja"
+pages_build_output_dir = "public"
+compatibility_date = "2025-10-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "volei-de-quinta-db"
+database_id = "COLE_AQUI_O_DATABASE_ID"   # passo 3 do README
+
+[vars]
+STORE_NAME = "Vôlei de Quinta"
+
+# ---------------- FORMA DE PAGAMENTO ----------------
+# "pix_direto"  -> Pix cai direto na sua conta, sem taxa. Você confirma no painel.
+# "mercadopago" -> Pix pelo Mercado Pago, com taxa por venda. Confirmação automática.
+PAYMENT_MODE = "pix_direto"
+
+# Pix direto: sua chave e os dados que aparecem no app do banco de quem paga
+# Chave: CPF/CNPJ (só números), e-mail, telefone no formato +5511999998888 ou chave aleatória
+PIX_KEY = ""
+PIX_MERCHANT_NAME = "Fulano de Tal"      # nome do titular da conta (até 25 letras, sem acento)
+PIX_MERCHANT_CITY = "Sao Paulo"          # cidade do titular (até 15 letras, sem acento)
+# Por quantas horas o pedido aguarda o Pix antes de expirar
+PIX_DIRECT_VALIDITY_HOURS = "48"
+# Desconto de 1 a 99 centavos para cada Pix em aberto ter valor único (facilita achar no extrato)
+PIX_UNIQUE_CENTS = "true"
+# -----------------------------------------------------
+VAVI_API_BASE = "https://api.printbee.com.br"
+MP_API_BASE = "https://api.mercadopago.com"
+# De quanto em quanto tempo o catálogo é atualizado (minutos)
+SYNC_INTERVAL_MIN = "60"
+# Validade do Pix do Mercado Pago (minutos)
+PIX_EXPIRATION_MIN = "30"
+# Frete usado se a simulação da Vavi não responder
+SHIPPING_FALLBACK_PRICE = "25"
+# Peso estimado de cada camiseta embalada (kg), usado na cotação de frete
+ITEM_WEIGHT_KG = "0.25"
+# "true" para mostrar a opção "Retirada na Fábrica" da Vavi
+ALLOW_FACTORY_PICKUP = "false"
+# WhatsApp do organizador para dúvidas (só números, com DDI). Ex.: 5511999998888
+CONTACT_WHATSAPP = ""
+
+# Segredos (NÃO coloque aqui; use `npx wrangler pages secret put NOME`):
+#   VAVI_CLIENT_ID, VAVI_CLIENT_SECRET, ADMIN_KEY
+#   MP_ACCESS_TOKEN (só se PAYMENT_MODE = "mercadopago")

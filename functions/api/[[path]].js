@@ -1,0 +1,238 @@
+// Todas as rotas /api/* da loja (Cloudflare Pages Functions)
+import { json, HttpError, nowSec, safeEqual, hmacHex, parseJSON } from '../../src/util.js';
+import { getSetting, setSetting, getOrder } from '../../src/db.js';
+import { maybeSync, runSync, listProducts, getProduct, priceItems } from '../../src/catalog.js';
+import {
+  quoteShipping, createCheckout, refreshPayment, expireIfNeeded, publicOrder,
+  handleMercadoPagoWebhook, handleVaviEvent, sendOrderToVavi,
+  paymentMode, reportPaid, markPaidManually, cancelManually,
+} from '../../src/orders.js';
+import { pixConfig } from '../../src/pix.js';
+import { webhookKey } from '../../src/mercadopago.js';
+import {
+  getToken, getCustomerId, listWebhooks, createWebhook, regenerateWebhookSecret, pingWebhook,
+} from '../../src/vavi.js';
+
+const readJson = async (request) => {
+  try {
+    return await request.json();
+  } catch {
+    throw new HttpError(400, 'JSON inválido.');
+  }
+};
+
+function requireAdmin(request, env) {
+  const h = request.headers.get('authorization') || '';
+  const key = h.replace(/^Bearer\s+/i, '');
+  if (!env.ADMIN_KEY || env.ADMIN_KEY.length < 12 || !safeEqual(key, env.ADMIN_KEY)) throw new HttpError(401, 'Não autorizado.');
+}
+
+// ------------------------------------------------------------------ Webhook da Vavi
+async function vaviWebhook(request, env, waitUntil) {
+  const raw = await request.text();
+  const secret = await getSetting(env, 'vavi_webhook_secret');
+  if (!secret) throw new HttpError(503, 'Webhook ainda não configurado (rode "Configurar webhook" no painel).');
+  const header = request.headers.get('x-webhook-signature') || '';
+  const parts = Object.fromEntries(header.split(',').map((p) => p.trim().split('=', 2)).filter((p) => p.length === 2));
+  if (!parts.t || !parts.v1) throw new HttpError(401, 'Assinatura ausente.');
+  const expected = await hmacHex(secret, `${parts.t}.${raw}`);
+  if (!safeEqual(expected, parts.v1.toLowerCase())) throw new HttpError(401, 'Assinatura inválida.');
+  if (Math.abs(nowSec() - Number(parts.t)) > 7 * 24 * 3600) throw new HttpError(401, 'Evento antigo demais.');
+
+  const evt = parseJSON(raw, null);
+  if (!evt) throw new HttpError(400, 'JSON inválido.');
+  if (evt.test || evt.data?.test) return json({ ok: true, test: true });
+
+  const eventId = evt.webhookSentId || request.headers.get('x-webhook-id');
+  if (eventId) {
+    const ins = await env.DB.prepare('INSERT OR IGNORE INTO webhook_events (id, source, received_at) VALUES (?, ?, ?)')
+      .bind(String(eventId), 'vavi', nowSec())
+      .run();
+    if ((ins.meta?.changes ?? 0) === 0) return json({ ok: true, duplicate: true });
+  }
+  // Responde rápido e processa em seguida (recomendação da Vavi)
+  waitUntil(
+    handleVaviEvent(env, evt).catch(async (e) => {
+      console.error('vavi webhook', e);
+      if (eventId) await env.DB.prepare('DELETE FROM webhook_events WHERE id = ?').bind(String(eventId)).run();
+    })
+  );
+  return json({ ok: true });
+}
+
+// ------------------------------------------------------------------ Admin
+async function setupVaviWebhook(env, origin) {
+  const base = env.PUBLIC_URL || origin;
+  if (!base.startsWith('https://')) throw new HttpError(400, 'O webhook precisa de uma URL https pública (publique a loja antes).');
+  const url = `${base}/api/webhooks/vavi`;
+  const customerId = await getCustomerId(env);
+  const list = await listWebhooks(env, customerId);
+  const arr = Array.isArray(list.data) ? list.data : list.data?.items || list.data?.data || [];
+  const existing = arr.find((w) => (w.url || w.Url) === url);
+  let r;
+  if (existing) {
+    r = await regenerateWebhookSecret(env, customerId, existing.id || existing.Id);
+  } else {
+    r = await createWebhook(env, customerId, url);
+  }
+  if (!r.ok) throw new HttpError(502, `Vavi recusou o webhook (HTTP ${r.status}): ${(r.text || '').slice(0, 300)}`);
+  const d = r.data || {};
+  const secret = d.secret || d.data?.secret || d.Secret;
+  const webhookId = d.id || d.data?.id || existing?.id;
+  if (!secret) throw new HttpError(502, 'A Vavi não devolveu o secret do webhook.', { body: r.text?.slice(0, 300) });
+  await setSetting(env, 'vavi_webhook_secret', secret);
+  if (webhookId) await setSetting(env, 'vavi_webhook_id', webhookId);
+  return { ok: true, url, webhookId, customerId, reused: !!existing };
+}
+
+async function admin(path, request, env, url) {
+  requireAdmin(request, env);
+  const m = request.method;
+
+  if (path === '/admin/status' && m === 'GET') {
+    let vavi = 'ok';
+    try {
+      await getToken(env);
+    } catch (e) {
+      vavi = e.message;
+    }
+    const counts = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM products WHERE active = 1) AS products,
+              (SELECT COUNT(*) FROM variations WHERE active = 1) AS variations,
+              (SELECT COUNT(*) FROM orders) AS orders`
+    ).first();
+    return json({
+      vavi,
+      paymentMode: paymentMode(env),
+      mercadoPago: env.MP_ACCESS_TOKEN ? 'configurado' : paymentMode(env) === 'mercadopago' ? 'FALTANDO MP_ACCESS_TOKEN' : 'não usado',
+      pixDireto: (() => {
+        try {
+          const c = pixConfig(env);
+          return `chave ${c.key} · ${c.name} · ${c.city}`;
+        } catch (e) {
+          return paymentMode(env) === 'pix_direto' ? 'FALTANDO: ' + e.message : 'não usado';
+        }
+      })(),
+      counts,
+      lastSync: Number((await getSetting(env, 'last_sync')) || 0),
+      lastSyncStats: parseJSON(await getSetting(env, 'last_sync_stats'), null),
+      webhookConfigured: !!(await getSetting(env, 'vavi_webhook_secret')),
+      lastSimulateRaw: await getSetting(env, 'last_simulate_raw'),
+      mpWebhookUrl: `${env.PUBLIC_URL || url.origin}/api/webhooks/mercadopago?k=${await webhookKey(env)}`,
+    });
+  }
+  if (path === '/admin/sync' && m === 'POST') return json(await runSync(env, { detailsLimit: 40 }));
+  if (path === '/admin/setup-webhook' && m === 'POST') return json(await setupVaviWebhook(env, url.origin));
+  if (path === '/admin/ping-webhook' && m === 'POST') {
+    const id = await getSetting(env, 'vavi_webhook_id');
+    if (!id) throw new HttpError(400, 'Configure o webhook primeiro.');
+    const r = await pingWebhook(env, await getCustomerId(env), id);
+    return json({ status: r.status, body: r.data });
+  }
+  if (path === '/admin/orders' && m === 'GET') {
+    const { results } = await env.DB.prepare('SELECT * FROM orders ORDER BY created_at DESC LIMIT 200').all();
+    return json(
+      (results || []).map((o) => ({
+        ...publicOrder(o, env),
+        rawStatus: o.status,
+        buyer: parseJSON(o.buyer, {}),
+        accessToken: o.access_token,
+        mpPaymentId: o.mp_payment_id,
+        vaviDraftId: o.vavi_draft_id,
+        vaviOrderId: o.vavi_order_id,
+        vaviError: o.vavi_error,
+        paymentMethod: o.payment_method || 'mercadopago',
+        customerReportedAt: o.customer_reported_at,
+        pix: null,
+      }))
+    );
+  }
+  let mm = path.match(/^\/admin\/orders\/([A-Z0-9]+)\/(resend|check-payment|mark-paid|cancel)$/);
+  if (mm && m === 'POST') {
+    let o = await getOrder(env, mm[1]);
+    if (!o) throw new HttpError(404, 'Pedido não encontrado.');
+    if (mm[2] === 'mark-paid') {
+      o = await markPaidManually(env, o.id);
+    } else if (mm[2] === 'cancel') {
+      o = await cancelManually(env, o.id);
+    } else if (mm[2] === 'resend') {
+      if (!['pago', 'erro_vavi', 'enviado_vavi'].includes(o.status)) throw new HttpError(400, 'Só pedidos pagos podem ser enviados.');
+      o = await sendOrderToVavi(env, o);
+    } else {
+      o = await refreshPayment(env, { ...o, status: o.status === 'expirado' ? 'aguardando_pagamento' : o.status }, { force: true });
+    }
+    return json({ status: o.status, vaviError: o.vavi_error });
+  }
+  throw new HttpError(404, 'Rota não encontrada.');
+}
+
+// ------------------------------------------------------------------ Roteador
+export async function onRequest(context) {
+  const { request, env } = context;
+  const waitUntil = (p) => context.waitUntil(p);
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/api/, '').replace(/\/$/, '') || '/';
+  const m = request.method;
+
+  try {
+    if (!env.DB) throw new HttpError(500, 'Banco D1 não vinculado (binding "DB").');
+
+    if (path === '/products' && m === 'GET') {
+      await maybeSync(env, waitUntil);
+      return json(await listProducts(env), 200, { 'cache-control': 'public, max-age=60' });
+    }
+    let mm = path.match(/^\/products\/([\w-]+)$/);
+    if (mm && m === 'GET') {
+      const p = await getProduct(env, mm[1]);
+      if (!p) throw new HttpError(404, 'Produto indisponível.');
+      return json(p, 200, { 'cache-control': 'public, max-age=60' });
+    }
+    if (path === '/cart/price' && m === 'POST') {
+      const body = await readJson(request);
+      return json(await priceItems(env, body.items));
+    }
+    if (path === '/shipping' && m === 'POST') return json(await quoteShipping(env, await readJson(request)));
+    if (path === '/checkout' && m === 'POST') return json(await createCheckout(env, url.origin, await readJson(request)), 201);
+
+    mm = path.match(/^\/orders\/([A-Z0-9]+)$/);
+    if (mm && m === 'GET') {
+      let o = await getOrder(env, mm[1]);
+      if (!o || !safeEqual(o.access_token, url.searchParams.get('t') || '')) throw new HttpError(404, 'Pedido não encontrado.');
+      o = await refreshPayment(env, o).catch(() => o);
+      o = await expireIfNeeded(env, o);
+      return json(publicOrder(o, env));
+    }
+    mm = path.match(/^\/orders\/([A-Z0-9]+)\/paid$/);
+    if (mm && m === 'POST') {
+      let o = await getOrder(env, mm[1]);
+      if (!o || !safeEqual(o.access_token, url.searchParams.get('t') || '')) throw new HttpError(404, 'Pedido não encontrado.');
+      o = await reportPaid(env, o);
+      return json(publicOrder(o, env));
+    }
+    if (path === '/orders/lookup' && m === 'POST') {
+      const b = await readJson(request);
+      const o = await getOrder(env, String(b.orderId || '').trim().toUpperCase());
+      if (!o || o.email !== String(b.email || '').trim().toLowerCase()) throw new HttpError(404, 'Pedido não encontrado para este e-mail.');
+      return json({ orderId: o.id, token: o.access_token });
+    }
+
+    if (path === '/webhooks/mercadopago' && m === 'POST') {
+      if (!safeEqual(url.searchParams.get('k') || '', await webhookKey(env))) throw new HttpError(401, 'Não autorizado.');
+      const body = parseJSON(await request.text(), {});
+      waitUntil(handleMercadoPagoWebhook(env, url, body).catch((e) => console.error('mp webhook', e)));
+      return json({ ok: true });
+    }
+    if (path === '/webhooks/vavi' && m === 'POST') return await vaviWebhook(request, env, waitUntil);
+
+    if (path.startsWith('/admin/')) return await admin(path, request, env, url);
+
+    throw new HttpError(404, 'Rota não encontrada.');
+  } catch (e) {
+    if (e instanceof HttpError) {
+      if (e.status >= 500) console.error(e.message, e.extra || '');
+      return json({ error: e.message }, e.status);
+    }
+    console.error(e);
+    return json({ error: 'Erro interno. Tente novamente.' }, 500);
+  }
+}

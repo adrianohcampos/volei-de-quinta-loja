@@ -1,0 +1,455 @@
+// Fluxo do pedido: frete -> checkout Pix -> pagamento -> envio para a Vavi -> acompanhamento
+import { getOrder, updateOrder, setSetting } from './db.js';
+import { priceItems } from './catalog.js';
+import { simulateShipping, createIntegrationOrder } from './vavi.js';
+import { createPixPayment, getPayment, webhookKey } from './mercadopago.js';
+import { pixConfig, buildPixPayload, qrSvgDataUrl } from './pix.js';
+import {
+  HttpError, nowSec, num, round2, onlyDigits, clean, isValidCPF, randomId, randomToken, parseJSON, formatCep,
+} from './util.js';
+
+// ------------------------------------------------------------------ Frete
+function findOptionsArray(d) {
+  if (Array.isArray(d)) return d;
+  if (!d || typeof d !== 'object') return [];
+  for (const k of ['options', 'data', 'items', 'result', 'results', 'quotes', 'services', 'shippingOptions', 'freights', 'value']) {
+    if (Array.isArray(d[k])) return d[k];
+    if (d[k] && typeof d[k] === 'object') {
+      const inner = findOptionsArray(d[k]);
+      if (inner.length) return inner;
+    }
+  }
+  for (const v of Object.values(d)) if (Array.isArray(v) && v.length && typeof v[0] === 'object') return v;
+  return [];
+}
+
+function firstNumber(...vals) {
+  for (const v of vals) {
+    const n = num(v, NaN);
+    if (Number.isFinite(n)) return n;
+  }
+  return NaN;
+}
+
+export function parseShippingOptions(data, allowPickup) {
+  return findOptionsArray(data)
+    .filter((o) => o && typeof o === 'object' && !o.error && !o.errorMessage)
+    .map((o) => {
+      const carrier = o.carrierName ?? o.carrier?.name ?? o.carrier ?? o.company?.name ?? '';
+      const service = o.serviceName ?? o.name ?? o.service ?? o.description ?? o.title ?? '';
+      const name = clean([typeof carrier === 'string' ? carrier : '', service].filter(Boolean).join(' · ') || 'Entrega', 80);
+      const price = firstNumber(o.price, o.value, o.amount, o.cost, o.freightAmount, o.finalPrice, o.totalPrice, o.customPrice, o.valor, o.preco);
+      const days = firstNumber(o.deliveryTime, o.days, o.deadline, o.deliveryDays, o.estimatedDays, o.delivery_time, o.prazo, o.custom_delivery_time);
+      return { name, price: round2(price), days: Number.isFinite(days) ? days : null };
+    })
+    .filter((o) => Number.isFinite(o.price) && o.price >= 0)
+    .filter((o) => allowPickup || !/retirada|retirar|pickup/i.test(o.name))
+    .sort((a, b) => a.price - b.price)
+    .slice(0, 6);
+}
+
+export async function quoteShipping(env, { cep, items }) {
+  const digits = onlyDigits(cep);
+  if (digits.length !== 8) throw new HttpError(400, 'CEP inválido.');
+  const priced = await priceItems(env, items);
+  if (!priced.lines.length) throw new HttpError(400, 'Carrinho vazio ou produtos indisponíveis.');
+
+  const perItemKg = num(env.ITEM_WEIGHT_KG, 0.25);
+  let options = [];
+  let raw = null;
+  try {
+    const r = await simulateShipping(env, {
+      zipCode: formatCep(digits),
+      amount: priced.subtotal,
+      weight: round2(priced.qty * perItemKg),
+      height: Math.min(400, 40 + priced.qty * 20),
+      width: 300,
+      length: 400,
+    });
+    raw = r.text?.slice(0, 4000);
+    if (r.ok) options = parseShippingOptions(r.data, env.ALLOW_FACTORY_PICKUP === 'true');
+  } catch (e) {
+    raw = `erro: ${e.message}`;
+  }
+  await setSetting(env, 'last_simulate_raw', raw ?? '');
+  if (!options.length) {
+    options = [{ name: 'Entrega padrão', price: num(env.SHIPPING_FALLBACK_PRICE, 25), days: null }];
+  }
+
+  const id = randomToken(10);
+  await env.DB.prepare('INSERT INTO shipping_quotes (id, cep, subtotal, options, expires_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, digits, priced.subtotal, JSON.stringify(options), nowSec() + 45 * 60)
+    .run();
+  // limpeza oportunista
+  await env.DB.prepare('DELETE FROM shipping_quotes WHERE expires_at < ?').bind(nowSec() - 3600).run();
+  return { quoteId: id, subtotal: priced.subtotal, options: options.map((o, i) => ({ index: i, ...o })) };
+}
+
+// ------------------------------------------------------------------ Checkout
+function validateBuyer(b = {}) {
+  const buyer = {
+    name: clean(b.name, 100).replace(/\s+/g, ' '),
+    email: clean(b.email, 120).toLowerCase(),
+    phone: onlyDigits(b.phone).slice(0, 13),
+    cpf: onlyDigits(b.cpf),
+    cep: onlyDigits(b.cep),
+    street: clean(b.street, 120),
+    number: clean(b.number, 20),
+    complement: clean(b.complement, 80),
+    neighborhood: clean(b.neighborhood, 80),
+    city: clean(b.city, 80),
+    state: clean(b.state, 2).toUpperCase(),
+  };
+  const errs = [];
+  if (buyer.name.split(' ').length < 2) errs.push('Informe nome e sobrenome.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(buyer.email)) errs.push('E-mail inválido.');
+  if (buyer.phone.length < 10) errs.push('Telefone com DDD inválido.');
+  if (!isValidCPF(buyer.cpf)) errs.push('CPF inválido.');
+  if (buyer.cep.length !== 8) errs.push('CEP inválido.');
+  if (!buyer.street || !buyer.number || !buyer.neighborhood || !buyer.city) errs.push('Endereço incompleto.');
+  if (!/^[A-Z]{2}$/.test(buyer.state)) errs.push('UF inválida.');
+  if (errs.length) throw new HttpError(400, errs.join(' '));
+  return buyer;
+}
+
+export async function createCheckout(env, origin, body) {
+  const buyer = validateBuyer(body.buyer);
+  const priced = await priceItems(env, body.items);
+  if (!priced.lines.length) throw new HttpError(400, 'Carrinho vazio ou produtos indisponíveis.');
+  if (priced.lines.length !== (body.items || []).length) {
+    throw new HttpError(409, 'Algum produto do carrinho saiu de venda. Revise o carrinho.');
+  }
+
+  const quote = await env.DB.prepare('SELECT * FROM shipping_quotes WHERE id = ?').bind(String(body.quoteId || '')).first();
+  if (!quote || quote.expires_at < nowSec() || quote.cep !== buyer.cep) {
+    throw new HttpError(409, 'Calcule o frete novamente.');
+  }
+  if (Math.abs(quote.subtotal - priced.subtotal) > 0.009) {
+    throw new HttpError(409, 'Os preços foram atualizados. Calcule o frete novamente.');
+  }
+  const option = parseJSON(quote.options, [])[Number(body.shippingIndex)];
+  if (!option) throw new HttpError(400, 'Escolha uma opção de frete.');
+
+  const mode = paymentMode(env);
+  let total = round2(priced.subtotal + option.price);
+  const id = 'VQ' + randomId(7);
+  const accessToken = randomToken(16);
+  const now = nowSec();
+
+  if (mode === 'pix_direto') {
+    const cfg = pixConfig(env); // valida a configuração antes de criar o pedido
+    // Centavos de identificação: cada Pix em aberto fica com um valor único,
+    // o que facilita achar o pagamento no extrato (é um pequeno desconto).
+    if (env.PIX_UNIQUE_CENTS !== 'false' && total > 1) {
+      const { results } = await env.DB.prepare(
+        "SELECT total FROM orders WHERE status = 'aguardando_pagamento' AND payment_method = 'pix_direto'"
+      ).all();
+      const taken = new Set((results || []).map((r) => Math.round(r.total * 100)));
+      const base = Math.round(total * 100);
+      const free = [];
+      for (let c = 1; c <= 99; c++) if (!taken.has(base - c)) free.push(c);
+      if (free.length) total = (base - free[Math.floor(Math.random() * free.length)]) / 100;
+    }
+    const expiresAt = now + Number(env.PIX_DIRECT_VALIDITY_HOURS || 48) * 3600;
+    const payload = buildPixPayload({ ...cfg, amount: total, txid: id });
+    await env.DB.prepare(
+      `INSERT INTO orders (id, access_token, email, created_at, updated_at, status, buyer, items, subtotal, shipping_amount, shipping_name, total, pix_expires_at, payment_method, pix_qr)
+       VALUES (?, ?, ?, ?, ?, 'aguardando_pagamento', ?, ?, ?, ?, ?, ?, ?, 'pix_direto', ?)`
+    )
+      .bind(id, accessToken, buyer.email, now, now, JSON.stringify(buyer), JSON.stringify(priced.lines), priced.subtotal, option.price, option.name, total, expiresAt, payload)
+      .run();
+    return { orderId: id, token: accessToken };
+  }
+
+  // ---- Mercado Pago (confirmação automática)
+  const expiresAt = now + Number(env.PIX_EXPIRATION_MIN || 30) * 60;
+  await env.DB.prepare(
+    `INSERT INTO orders (id, access_token, email, created_at, updated_at, status, buyer, items, subtotal, shipping_amount, shipping_name, total, pix_expires_at, payment_method)
+     VALUES (?, ?, ?, ?, ?, 'aguardando_pagamento', ?, ?, ?, ?, ?, ?, ?, 'mercadopago')`
+  )
+    .bind(id, accessToken, buyer.email, now, now, JSON.stringify(buyer), JSON.stringify(priced.lines), priced.subtotal, option.price, option.name, total, expiresAt)
+    .run();
+
+  const host = new URL(origin).hostname;
+  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  const publicBase = env.PUBLIC_URL || (isLocal ? null : origin);
+  const notificationUrl = publicBase ? `${publicBase}/api/webhooks/mercadopago?k=${await webhookKey(env)}` : null;
+
+  let pix;
+  try {
+    pix = await createPixPayment(env, {
+      orderId: id,
+      total,
+      description: `${env.STORE_NAME || 'Vôlei de Quinta'} - pedido ${id}`,
+      buyer,
+      expiresAt,
+      notificationUrl,
+    });
+  } catch (e) {
+    await updateOrder(env, id, { status: 'erro_pagamento' });
+    throw e;
+  }
+  await updateOrder(env, id, {
+    mp_payment_id: pix.id,
+    pix_qr: pix.qr,
+    pix_qr_base64: pix.qrBase64,
+    pix_ticket_url: pix.ticketUrl,
+    mp_checked_at: now,
+  });
+  return { orderId: id, token: accessToken };
+}
+
+// ------------------------------------------------------------------ Pix direto: confirmação manual
+export function paymentMode(env) {
+  return env.PAYMENT_MODE === 'mercadopago' ? 'mercadopago' : 'pix_direto';
+}
+
+// O cliente avisa que pagou (só sinaliza para o organizador conferir o extrato)
+export async function reportPaid(env, order) {
+  if (order.payment_method !== 'pix_direto' || order.status !== 'aguardando_pagamento') return order;
+  if (!order.customer_reported_at) await updateOrder(env, order.id, { customer_reported_at: nowSec() });
+  return getOrder(env, order.id);
+}
+
+// O organizador confirma que o dinheiro caiu na conta
+export async function markPaidManually(env, id) {
+  const res = await env.DB.prepare(
+    `UPDATE orders SET status = 'pago', paid_at = ?, updated_at = ? WHERE id = ? AND payment_method = 'pix_direto'
+     AND status IN ('aguardando_pagamento','expirado','cancelado')`
+  )
+    .bind(nowSec(), nowSec(), id)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) throw new HttpError(400, 'Pedido não está aguardando Pix direto.');
+  return sendOrderToVavi(env, await getOrder(env, id));
+}
+
+export async function cancelManually(env, id) {
+  const res = await env.DB.prepare(
+    `UPDATE orders SET status = 'cancelado', updated_at = ? WHERE id = ? AND status IN ('aguardando_pagamento','expirado')`
+  )
+    .bind(nowSec(), id)
+    .run();
+  if ((res.meta?.changes ?? 0) === 0) throw new HttpError(400, 'Só pedidos não pagos podem ser cancelados.');
+  return getOrder(env, id);
+}
+
+// ------------------------------------------------------------------ Pagamento
+export async function applyPayment(env, order, payment) {
+  if (!order || !payment) return order;
+  if (String(payment.external_reference) !== order.id) return order;
+  const status = payment.status;
+  if (status === 'approved') {
+    if (num(payment.transaction_amount) + 0.01 < order.total) {
+      await updateOrder(env, order.id, { vavi_error: `Valor pago (${payment.transaction_amount}) menor que o total.` });
+      return getOrder(env, order.id);
+    }
+    // Atualização atômica: só um processo marca como pago e envia para a Vavi
+    const res = await env.DB.prepare(
+      `UPDATE orders SET status = 'pago', paid_at = ?, updated_at = ? WHERE id = ? AND status IN ('aguardando_pagamento','expirado','cancelado','erro_pagamento')`
+    )
+      .bind(nowSec(), nowSec(), order.id)
+      .run();
+    if ((res.meta?.changes ?? 0) > 0) await sendOrderToVavi(env, await getOrder(env, order.id));
+  } else if (['rejected', 'cancelled', 'refunded', 'charged_back'].includes(status)) {
+    if (order.status === 'aguardando_pagamento') {
+      await updateOrder(env, order.id, { status: status === 'cancelled' ? 'expirado' : 'cancelado' });
+    }
+  }
+  return getOrder(env, order.id);
+}
+
+export async function refreshPayment(env, order, { force = false } = {}) {
+  if (!order?.mp_payment_id || order.status !== 'aguardando_pagamento') return order;
+  if (!force && nowSec() - (order.mp_checked_at || 0) < 8) return order;
+  await updateOrder(env, order.id, { mp_checked_at: nowSec() });
+  const payment = await getPayment(env, order.mp_payment_id);
+  return applyPayment(env, await getOrder(env, order.id), payment);
+}
+
+export async function handleMercadoPagoWebhook(env, url, body) {
+  const type = body?.type || body?.topic || url.searchParams.get('type') || url.searchParams.get('topic');
+  const id = body?.data?.id || url.searchParams.get('data.id') || url.searchParams.get('id');
+  if (!id || (type && type !== 'payment')) return { ignored: true };
+  // Nunca confiamos no corpo do aviso: consultamos o pagamento direto no Mercado Pago.
+  const payment = await getPayment(env, id);
+  const order = await getOrder(env, String(payment.external_reference || ''));
+  if (!order) return { ignored: 'pedido não encontrado' };
+  if (!order.mp_payment_id) await updateOrder(env, order.id, { mp_payment_id: String(payment.id) });
+  await applyPayment(env, order, payment);
+  return { ok: true };
+}
+
+// ------------------------------------------------------------------ Vavi
+export async function sendOrderToVavi(env, order) {
+  if (!order) return null;
+  const buyer = parseJSON(order.buyer, {});
+  const items = parseJSON(order.items, []);
+  const body = {
+    code: order.id,
+    requestClientId: order.id,
+    buyer: {
+      name: buyer.name,
+      email: buyer.email,
+      phone: buyer.phone,
+      taxId: buyer.cpf,
+      zipCode: buyer.cep,
+      street: buyer.street,
+      number: buyer.number,
+      complement: buyer.complement || '',
+      neighborhood: buyer.neighborhood,
+      city: buyer.city,
+      state: buyer.state,
+    },
+    status: `pago (${order.payment_method === 'pix_direto' ? 'Pix direto' : 'Pix Mercado Pago'}) - frete escolhido: ${order.shipping_name}`,
+    freightAmount: order.shipping_amount,
+    paidAmount: order.total,
+    items: items.map((l) => ({ name: l.name, sku: l.sku, quantity: l.qty, unitPrice: l.unitPrice })),
+  };
+  try {
+    const r = await createIntegrationOrder(env, body);
+    if (r.status === 202 || r.ok) {
+      const d = r.data || {};
+      const draftId = d.draftId ?? d.id ?? d.integrationOrderId ?? d.data?.draftId ?? null;
+      const failed = /fail/i.test(String(d.status ?? '')) || d.failureReason;
+      await updateOrder(env, order.id, {
+        status: failed ? 'erro_vavi' : 'enviado_vavi',
+        vavi_draft_id: draftId ? String(draftId) : null,
+        vavi_status: failed ? 'Failed' : 'Rascunho',
+        vavi_error: failed ? String(d.failureReason || 'Falha de normalização na Vavi') : null,
+      });
+    } else {
+      await updateOrder(env, order.id, {
+        status: 'erro_vavi',
+        vavi_error: `HTTP ${r.status}: ${(r.text || '').slice(0, 300)}`,
+      });
+    }
+  } catch (e) {
+    await updateOrder(env, order.id, { status: 'erro_vavi', vavi_error: e.message });
+  }
+  return getOrder(env, order.id);
+}
+
+export async function retryPendingVaviOrders(env, limit = 3) {
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM orders WHERE (status = 'pago' OR (status = 'erro_vavi' AND vavi_draft_id IS NULL)) ORDER BY paid_at LIMIT ?`
+  )
+    .bind(limit)
+    .all();
+  for (const o of results || []) await sendOrderToVavi(env, o);
+  return results?.length || 0;
+}
+
+export async function handleVaviEvent(env, evt) {
+  const d = evt.data || {};
+  const tr = d.tracking || {};
+  const draftId = d.draftId ?? d.integrationOrderId ?? null;
+  const orderId = d.orderId ?? tr.orderId ?? null;
+  const nsu = d.orderNSU ?? d.orderNsu ?? tr.orderNSU ?? null;
+  const code = d.code ?? d.externalId ?? d.externalNumber ?? d.requestClientId ?? d.purchaseOrder ?? tr.purchaseOrder ?? null;
+
+  let order = null;
+  if (orderId) order = await env.DB.prepare('SELECT * FROM orders WHERE vavi_order_id = ?').bind(String(orderId)).first();
+  if (!order && draftId) order = await env.DB.prepare('SELECT * FROM orders WHERE vavi_draft_id = ?').bind(String(draftId)).first();
+  if (!order && code) order = await getOrder(env, String(code));
+  if (!order) return { ignored: 'pedido não encontrado' };
+
+  const f = {};
+  if (orderId && !order.vavi_order_id) f.vavi_order_id = String(orderId);
+  if (nsu) f.vavi_nsu = String(nsu);
+  if (draftId && !order.vavi_draft_id) f.vavi_draft_id = String(draftId);
+
+  switch (evt.eventType) {
+    case 'integration_order.received':
+      f.vavi_status = 'Rascunho';
+      if (order.status === 'pago' || order.status === 'erro_vavi') f.status = 'enviado_vavi';
+      break;
+    case 'integration_order.converted':
+      f.status = 'confirmado';
+      f.vavi_status = 'Open';
+      f.vavi_error = null;
+      break;
+    case 'integration_order.failed':
+      f.status = 'erro_vavi';
+      f.vavi_status = 'Failed';
+      f.vavi_error = String(d.failureReason || 'Falha na Vavi');
+      break;
+    case 'integration_order.discarded':
+      f.status = 'descartado_vavi';
+      f.vavi_status = 'Discarded';
+      break;
+    case 'integration_order.reopened':
+      f.status = 'enviado_vavi';
+      f.vavi_status = 'Rascunho';
+      f.vavi_order_id = null;
+      break;
+    case 'order.created':
+      f.status = 'confirmado';
+      f.vavi_status = d.status || d.newStatus || 'Open';
+      break;
+    case 'order.status_changed':
+      f.status = 'confirmado';
+      if (d.newStatus) f.vavi_status = String(d.newStatus);
+      break;
+    case 'order.tracking':
+      f.status = 'confirmado';
+      if (d.status) f.vavi_status = String(d.status);
+      if (tr.trackingCode) f.tracking_code = String(tr.trackingCode);
+      if (tr.trackingUrl) f.tracking_url = String(tr.trackingUrl);
+      if (tr.carrierName || tr.serviceName) f.carrier = [tr.carrierName, tr.serviceName].filter(Boolean).join(' · ');
+      break;
+    default:
+      return { ignored: evt.eventType };
+  }
+  await updateOrder(env, order.id, f);
+  return { ok: true };
+}
+
+// ------------------------------------------------------------------ Visão pública do pedido
+export function publicOrder(o, env) {
+  const buyer = parseJSON(o.buyer, {});
+  const expired = o.status === 'aguardando_pagamento' && o.pix_expires_at < nowSec() && !o.customer_reported_at;
+  return {
+    id: o.id,
+    status: expired ? 'expirado' : o.status,
+    vaviStatus: o.vavi_status,
+    createdAt: o.created_at,
+    paidAt: o.paid_at,
+    items: parseJSON(o.items, []),
+    subtotal: o.subtotal,
+    shipping: { name: o.shipping_name, amount: o.shipping_amount },
+    total: o.total,
+    buyer: { name: buyer.name, city: buyer.city, state: buyer.state },
+    paymentMethod: o.payment_method || 'mercadopago',
+    adjustment: round2(o.total - o.subtotal - o.shipping_amount),
+    customerReported: !!o.customer_reported_at,
+    pix:
+      o.status === 'aguardando_pagamento' && !expired && o.pix_qr
+        ? {
+            qr: o.pix_qr,
+            qrImage:
+              o.payment_method === 'pix_direto'
+                ? qrSvgDataUrl(o.pix_qr)
+                : o.pix_qr_base64 ? `data:image/png;base64,${o.pix_qr_base64}` : null,
+            ticketUrl: o.pix_ticket_url,
+            expiresAt: o.pix_expires_at,
+          }
+        : null,
+    tracking: o.tracking_code ? { code: o.tracking_code, url: o.tracking_url, carrier: o.carrier } : null,
+    nsu: o.vavi_nsu,
+    contactWhatsapp: env.CONTACT_WHATSAPP || null,
+  };
+}
+
+export async function expireIfNeeded(env, order) {
+  if (order.payment_method === 'pix_direto' && order.customer_reported_at) return order; // organizador vai conferir
+  if (order.status === 'aguardando_pagamento' && order.pix_expires_at < nowSec() - 120) {
+    // Confere uma última vez antes de expirar
+    const fresh = await refreshPayment(env, order, { force: true }).catch(() => order);
+    if (fresh.status === 'aguardando_pagamento') {
+      await updateOrder(env, order.id, { status: 'expirado' });
+      return getOrder(env, order.id);
+    }
+    return fresh;
+  }
+  return order;
+}

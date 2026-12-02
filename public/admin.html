@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Painel · Loja Vôlei de Quinta</title>
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <style>
+    table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--navy-600); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: .72rem; letter-spacing: .06em; }
+    .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: .75rem; font-weight: 700; background: var(--navy-600); }
+    .tag.warn { background: rgba(255,122,122,.18); color: var(--err); }
+    .tag.ok { background: rgba(67,196,134,.18); color: var(--ok); }
+    .tag.gold { background: rgba(244,180,26,.18); color: var(--gold); }
+    pre { white-space: pre-wrap; word-break: break-all; background: var(--navy-900); padding: 10px; border-radius: 10px; font-size: .75rem; max-height: 240px; overflow: auto; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi b { display: block; font-family: Oswald, sans-serif; font-size: 1.6rem; color: var(--gold); }
+    .scroll { overflow-x: auto; }
+    .btn.sm { padding: 6px 10px; font-size: .72rem; box-shadow: none; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a href="/" class="brand"><img src="/assets/emblema.webp" alt="" width="44"><span><b>Painel</b><small>loja vôlei de quinta</small></span></a>
+    <nav><a href="#" id="logout">Sair</a></nav>
+  </header>
+  <main id="adm"></main>
+  <script src="/admin.js" type="module"></script>
+</body>
+</html>

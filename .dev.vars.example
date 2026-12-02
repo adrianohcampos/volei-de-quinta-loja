@@ -1,0 +1,6 @@
+# Copie para .dev.vars para testar no seu computador (npm run dev).
+VAVI_CLIENT_ID=pb_xxxxxxxxxxxxxxxx
+VAVI_CLIENT_SECRET=xxxxxxxxxxxxxxxx
+ADMIN_KEY=troque-por-uma-senha-longa-e-aleatoria
+# Só no modo Mercado Pago (use a credencial de TESTE aqui):
+# MP_ACCESS_TOKEN=TEST-0000000000000000-000000-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx-000000000
