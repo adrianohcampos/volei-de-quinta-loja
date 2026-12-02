@@ -244,3 +244,16 @@ img.placeholder { object-fit: contain !important; padding: 18%; opacity: .35; ba
 .production-label { display: block; color: var(--muted); font-size: .85rem; font-weight: 600; }
 .production-value { display: block; color: var(--tear); font-weight: 700; }
 #summary .production-info { margin-top: 14px; }
+
+/* Resumo de valores (Itens / Frete / Total) */
+.sec-title { display: flex; align-items: center; gap: 8px; }
+.sec-title svg { color: var(--gold); flex: none; }
+.totals { margin: 0 0 16px; }
+.totals-title { color: var(--gold); padding-bottom: 10px; margin-bottom: 4px; border-bottom: 2px solid rgba(244,180,26,.35); }
+.trow { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--navy-600); }
+.trow span { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.trow span svg { color: var(--muted); }
+.trow.ttotal { border-bottom: 0; font-size: 1.15rem; }
+.trow.ttotal span, .trow.ttotal b, .trow.ttotal span svg { color: var(--gold); font-weight: 800; }
+.freight-note { color: var(--muted); font-size: .8rem; margin: 8px 2px 0; }
+#summary .totals { margin-top: 12px; }

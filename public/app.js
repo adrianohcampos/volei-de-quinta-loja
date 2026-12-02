@@ -168,6 +168,35 @@ function deliveryText(shipDays) {
   return a === b ? `${a} dias úteis` : `de ${a} a ${b} dias úteis`;
 }
 
+// Ícones pequenos (SVG embutido)
+const ICON = {
+  receipt: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5 2h14v20l-2.5-1.5L14 22l-2-1.5L10 22l-2.5-1.5L5 22V2Zm3 5v2h8V7H8Zm0 4v2h8v-2H8Zm0 4v2h5v-2H8Z"/></svg>',
+  box: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 7 12 3l8 4v10l-8 4-8-4V7Zm8 2.2L17.5 6.6 12 4.2 6.5 6.6 12 9.2Z"/></svg>',
+  truck: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M2 5h12v9h1V8h4l3 4v5h-2a2.5 2.5 0 0 1-5 0H9a2.5 2.5 0 0 1-5 0H2V5Zm15 5v2h3.2L19 10h-2ZM6.5 16a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm11 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/></svg>',
+  calc: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm1 3v4h10V5H7Zm0 7v2h2v-2H7Zm4 0v2h2v-2h-2Zm4 0v6h2v-6h-2Zm-8 4v2h2v-2H7Zm4 0v2h2v-2h-2Z"/></svg>',
+};
+const FREIGHT_NOTE = '<p class="freight-note">O prazo de entrega não contabiliza finais de semana e feriados.</p>';
+
+// Resumo de valores: Itens, Frete e Total
+function totalsHTML({ subtotal, freight, waiting = false }) {
+  const hasFreight = Number.isFinite(freight);
+  return `<div class="totals">
+    <h3 class="sec-title totals-title">${ICON.receipt} Resumo</h3>
+    <div class="trow"><span>${ICON.box} Itens:</span><b>${brl(subtotal)}</b></div>
+    <div class="trow"><span>${ICON.truck} Frete:</span><b>${waiting ? '<span class="muted">calculando…</span>' : hasFreight ? (freight === 0 ? 'Grátis' : brl(freight)) : '<span class="muted">informe o CEP</span>'}</b></div>
+    <div class="trow ttotal"><span>${ICON.calc} Total:</span><b>${hasFreight && !waiting ? brl(subtotal + freight) : brl(subtotal)}</b></div>
+  </div>`;
+}
+
+// Opções de frete + aviso de prazo
+function shipOptionsHTML(ship) {
+  if (!ship?.options?.length) return '';
+  return `<div class="ship-opts">${ship.options.map((o, i) => `
+    <label class="ship-opt"><input type="radio" name="ship" value="${i}" ${i === ship.index ? 'checked' : ''}>
+      <span class="grow">${esc(o.name)}${o.days != null ? `<small>Prazo: ${deliveryText(o.days)}</small>` : ''}</span><strong>${o.price === 0 ? 'Grátis' : brl(o.price)}</strong></label>`).join('')}
+  </div>${FREIGHT_NOTE}`;
+}
+
 // ---------- vitrine ----------
 async function viewCatalog() {
   const products = await api('/products');
@@ -285,9 +314,17 @@ async function viewCart() {
   }
   let ship = store.get('vq_ship', null); // {quoteId, cep, options, index, subtotal}
   if (ship && Math.abs(ship.subtotal - r.subtotal) > 0.009) ship = null;
+  let cep = digits(ship?.cep || store.get('vq_cep', '')); // CEP informado: fica guardado mesmo se o frete for recalculado
+  let pending = false;   // quantidade mudou e o frete vai ser recalculado
+  let quoting = false;
+  let timer = null;
+  let msg = '';
+  const fmtCep = (d) => digits(d).slice(0, 8).replace(/^(\d{5})(\d)/, '$1-$2');
+  const localSubtotal = () => Math.round(cart.reduce((sum, l) => sum + l.price * l.qty, 0) * 100) / 100;
 
-  function render(msg = '') {
-    const opt = ship?.options?.[ship.index];
+  function render() {
+    const opt = !pending && !quoting ? ship?.options?.[ship.index] : null;
+    const typed = document.getElementById('cep')?.value;
     app.innerHTML = `
       <h1>Seu carrinho</h1>
       <div class="two">
@@ -295,48 +332,68 @@ async function viewCart() {
           <div class="line">
             ${l.image ? `<img src="${esc(l.image)}" alt="">` : '<div></div>'}
             <div><div class="name">${esc(l.name)}</div><div class="meta">${esc(l.variant)} · ${brl(l.price)}</div>
-              <div class="row" style="margin-top:6px"><div class="qty"><button data-i="${i}" data-q="-1">−</button><span>${l.qty}</span><button data-i="${i}" data-q="1">+</button></div>
+              <div class="row" style="margin-top:6px"><div class="qty"><button data-i="${i}" data-q="-1" aria-label="Menos">−</button><span>${l.qty}</span><button data-i="${i}" data-q="1" aria-label="Mais">+</button></div>
               <button class="link-btn" data-rm="${i}">remover</button></div></div>
             <strong>${brl(l.price * l.qty)}</strong>
           </div>`).join('')}
         </div>
         <div class="panel">
+          ${totalsHTML({ subtotal: pending ? localSubtotal() : r.subtotal, freight: opt?.price, waiting: pending || quoting })}
           ${productionHTML()}
-          <h3>Frete</h3>
+          <h3 class="sec-title">${ICON.truck} Frete</h3>
           <form id="cep-form" class="row" style="flex-wrap:nowrap">
-            <div class="field" style="flex:1;margin:0"><label for="cep">CEP de entrega</label><input id="cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" value="${esc(ship?.cep || '')}" required></div>
+            <div class="field" style="flex:1;margin:0"><label for="cep">CEP de entrega</label><input id="cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" value="${esc(typed ?? fmtCep(cep))}" required></div>
             <button class="btn ghost" style="align-self:end">Calcular</button>
           </form>
-          ${!ship && me?.addresses?.length ? `<div class="row" style="margin-top:8px;gap:6px">${[...new Map(me.addresses.map((a) => [a.cep, a])).values()].slice(0, 3).map((a) =>
-            `<button type="button" class="chip" data-cep="${esc(a.cep)}">📍 ${esc(a.cep.replace(/(\d{5})(\d{3})/, '$1-$2'))} · ${esc(a.street.split(' ').slice(0, 3).join(' '))}</button>`).join('')}</div>` : ''}
+          ${!ship && !cep && me?.addresses?.length ? `<div class="row" style="margin-top:8px;gap:6px">${[...new Map(me.addresses.map((a) => [a.cep, a])).values()].slice(0, 3).map((a) =>
+            `<button type="button" class="chip" data-cep="${esc(a.cep)}">📍 ${esc(fmtCep(a.cep))} · ${esc(a.street.split(' ').slice(0, 3).join(' '))}</button>`).join('')}</div>` : ''}
           ${msg}
-          ${ship ? `<div class="ship-opts">${ship.options.map((o, i) => `
-            <label class="ship-opt"><input type="radio" name="ship" value="${i}" ${i === ship.index ? 'checked' : ''}>
-              <span class="grow">${esc(o.name)}${o.days != null ? `<small>Prazo: ${deliveryText(o.days)}</small>` : ''}</span><strong>${o.price === 0 ? 'Grátis' : brl(o.price)}</strong></label>`).join('')}
-          </div>` : ''}
-          <div style="margin-top:16px">
-            <div class="sum"><span>Subtotal</span><span>${brl(r.subtotal)}</span></div>
-            <div class="sum"><span>Frete</span><span>${opt ? brl(opt.price) : '—'}</span></div>
-            <div class="sum total"><span>Total</span><span>${brl(r.subtotal + (opt?.price || 0))}</span></div>
-          </div>
-          <button class="btn block" id="go" style="margin-top:14px" ${opt ? '' : 'disabled'}>Continuar</button>
-          <p class="muted center" style="font-size:.8rem;margin:10px 0 0">Produtos feitos sob encomenda: os prazos de frete já incluem a produção.</p>
+          ${pending || quoting ? '<p class="muted" style="margin:12px 0 0"><span class="pulse"></span>Recalculando frete…</p>' : shipOptionsHTML(ship)}
+          <button class="btn block" id="go" style="margin-top:16px" ${opt ? '' : 'disabled'}>Continuar</button>
         </div>
       </div>`;
   }
+
+  async function quote(c) {
+    quoting = true; msg = ''; render();
+    try {
+      const q = await api('/shipping', { method: 'POST', body: { cep: c, items: cart.map(({ sku, qty }) => ({ sku, qty })) } });
+      const keepName = ship?.options?.[ship.index]?.name; // mantém a transportadora escolhida, se ainda existir
+      const idx = Math.max(0, q.options.findIndex((o) => o.name === keepName));
+      ship = { quoteId: q.quoteId, cep: fmtCep(c), options: q.options, index: idx, subtotal: q.subtotal };
+      cep = c; store.set('vq_ship', ship); store.set('vq_cep', c);
+    } catch (err) { ship = null; msg = `<div class="msg err">${esc(err.message)}</div>`; }
+    quoting = false;
+    const typed = document.getElementById('cep'); if (typed) typed.value = fmtCep(cep);
+    render();
+  }
+
+  // Mudou quantidade ou removeu item: atualiza na hora e recalcula o frete
+  // 0,8 s depois do último clique (assim não consulta a cada clique).
+  function cartChanged() {
+    store.set('vq_cart', cart); updateBadge();
+    if (!cart.length) { store.del('vq_ship'); clearTimeout(timer); return viewCart(); }
+    const typed = digits(document.getElementById('cep')?.value);
+    if (typed.length === 8) cep = typed;
+    pending = true; msg = ''; render();
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      Object.assign(r, await repriceCart());
+      pending = false;
+      if (cep.length === 8) await quote(cep); else { ship = null; render(); }
+    }, 800);
+  }
+
   render();
+  if (!ship && cep.length === 8) quote(cep); // CEP lembrado: já mostra o frete
 
   app.onsubmit = async (e) => {
     e.preventDefault();
-    const cep = digits(document.getElementById('cep').value);
-    if (cep.length !== 8) return render('<div class="msg err">Digite um CEP com 8 números.</div>');
-    const btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = '…';
-    try {
-      const q = await api('/shipping', { method: 'POST', body: { cep, items: cart.map(({ sku, qty }) => ({ sku, qty })) } });
-      ship = { quoteId: q.quoteId, cep: cep.replace(/(\d{5})(\d{3})/, '$1-$2'), options: q.options, index: 0, subtotal: q.subtotal };
-      store.set('vq_ship', ship);
-      render();
-    } catch (err) { render(`<div class="msg err">${esc(err.message)}</div>`); }
+    const c = digits(document.getElementById('cep').value);
+    if (c.length !== 8) { msg = '<div class="msg err">Digite um CEP com 8 números.</div>'; return render(); }
+    clearTimeout(timer); pending = false;
+    if (!pending) Object.assign(r, await repriceCart());
+    await quote(c);
   };
   app.onchange = (e) => { if (e.target.name === 'ship') { ship.index = Number(e.target.value); store.set('vq_ship', ship); render(); } };
   app.onclick = async (e) => {
@@ -344,17 +401,18 @@ async function viewCart() {
     if (b.dataset.q) {
       const l = cart[Number(b.dataset.i)];
       l.qty = Math.min(50, Math.max(1, l.qty + Number(b.dataset.q)));
-      saveCart(); ship = null; Object.assign(r, await repriceCart()); render();
+      cartChanged();
     } else if (b.dataset.rm) {
-      cart.splice(Number(b.dataset.rm), 1); saveCart(); ship = null;
-      if (!cart.length) return viewCart();
-      Object.assign(r, await repriceCart()); render();
+      cart.splice(Number(b.dataset.rm), 1);
+      cartChanged();
     } else if (b.dataset.cep) {
-      document.getElementById('cep').value = b.dataset.cep;
+      document.getElementById('cep').value = fmtCep(b.dataset.cep);
       document.getElementById('cep-form').requestSubmit();
-    } else if (b.id === 'go') location.hash = '#/checkout';
+    } else if (b.id === 'go') {
+      if (!pending && !quoting) location.hash = '#/checkout';
+    }
   };
-  cleanup = () => { app.onsubmit = app.onchange = app.onclick = null; };
+  cleanup = () => { clearTimeout(timer); app.onsubmit = app.onchange = app.onclick = null; };
 }
 
 // ---------- checkout ----------
@@ -377,19 +435,15 @@ async function viewCheckout() {
   const prefill = !c && digits(saved.cep) === digits(ship.cep); // visitante: dados guardados no aparelho
 
   function summaryHTML() {
-    const opt = ship?.options?.[ship.index];
+    const opt = !quoting ? ship?.options?.[ship.index] : null;
     return `
       ${cart.map((l) => `<div class="sum"><span>${l.qty}× ${esc(l.name)} <small>(${esc(l.variant)})</small></span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
+      ${totalsHTML({ subtotal: r.subtotal, freight: opt?.price, waiting: quoting })}
       ${productionHTML()}
-      <h3 style="margin:14px 0 4px">Frete${ship ? ` <small class="muted" style="text-transform:none;font-family:inherit;font-size:.8rem">para ${esc(fmtCep(ship.cep))}</small>` : ''}</h3>
+      <h3 class="sec-title">${ICON.truck} Frete${ship ? ` <small class="muted" style="text-transform:none;font-family:inherit;font-size:.8rem">para ${esc(fmtCep(ship.cep))}</small>` : ''}</h3>
       ${quoting ? '<p class="muted"><span class="pulse"></span>Calculando frete…</p>'
-        : ship ? `<div class="ship-opts">${ship.options.map((o, i) => `
-            <label class="ship-opt"><input type="radio" name="ship" value="${i}" ${i === ship.index ? 'checked' : ''}>
-              <span class="grow">${esc(o.name)}${o.days != null ? `<small>Prazo: ${deliveryText(o.days)}</small>` : ''}</span><strong>${o.price === 0 ? 'Grátis' : brl(o.price)}</strong></label>`).join('')}</div>`
-        : '<p class="muted">Informe um CEP válido para calcular o frete.</p>'}
-      <div class="sum" style="margin-top:10px"><span>Subtotal</span><span>${brl(r.subtotal)}</span></div>
-      <div class="sum"><span>Frete</span><span>${opt && !quoting ? brl(opt.price) : '—'}</span></div>
-      <div class="sum total"><span>Total</span><span>${opt && !quoting ? brl(r.subtotal + opt.price) : '—'}</span></div>`;
+        : ship ? shipOptionsHTML(ship)
+        : '<p class="muted">Informe um CEP válido para calcular o frete.</p>'}`;
   }
   const drawSummary = () => {
     document.getElementById('summary').innerHTML = summaryHTML();
@@ -433,7 +487,7 @@ async function viewCheckout() {
           </div>
         </div>
         <div class="panel">
-          <h3>Resumo</h3>
+          <h3>Seu pedido</h3>
           <div id="summary"></div>
           <div id="ck-msg"></div>
           <button class="btn block" id="pay" style="margin-top:14px">Gerar Pix</button>
