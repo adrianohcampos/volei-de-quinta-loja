@@ -141,8 +141,24 @@ async function router() {
 }
 window.addEventListener('hashchange', router);
 updateBadge();
-await loadMe();
+let config = { productionDays: { min: 3, max: 5 } };
+await Promise.all([loadMe(), api('/config').then((c) => (config = c)).catch(() => {})]);
 router();
+
+// Quadro com o prazo de fabricação (configurável em PRODUCTION_DAYS_MIN/MAX)
+function productionText() {
+  const { min, max } = config.productionDays || {};
+  if (!min && !max) return '';
+  return min === max || !max ? `${min} dias úteis` : `de ${min} a ${max} dias úteis`;
+}
+function productionHTML() {
+  const txt = productionText();
+  if (!txt) return '';
+  return `<div class="production-info">
+    <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M2 21V9.5l5 3v-3l5 3v-3l5 3V3h4v18H2Zm4-4h2v-2H6v2Zm5 0h2v-2h-2v2Zm5 0h2v-2h-2v2Z"/></svg>
+    <div><span class="production-label">Prazo de Produção:</span><span class="production-value">${txt}</span></div>
+  </div>`;
+}
 
 // ---------- vitrine ----------
 async function viewCatalog() {
@@ -277,6 +293,7 @@ async function viewCart() {
           </div>`).join('')}
         </div>
         <div class="panel">
+          ${productionHTML()}
           <h3>Frete</h3>
           <form id="cep-form" class="row" style="flex-wrap:nowrap">
             <div class="field" style="flex:1;margin:0"><label for="cep">CEP de entrega</label><input id="cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" value="${esc(ship?.cep || '')}" required></div>
@@ -355,6 +372,7 @@ async function viewCheckout() {
     const opt = ship?.options?.[ship.index];
     return `
       ${cart.map((l) => `<div class="sum"><span>${l.qty}× ${esc(l.name)} <small>(${esc(l.variant)})</small></span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
+      ${productionHTML()}
       <h3 style="margin:14px 0 4px">Frete${ship ? ` <small class="muted" style="text-transform:none;font-family:inherit;font-size:.8rem">para ${esc(fmtCep(ship.cep))}</small>` : ''}</h3>
       ${quoting ? '<p class="muted"><span class="pulse"></span>Calculando frete…</p>'
         : ship ? `<div class="ship-opts">${ship.options.map((o, i) => `

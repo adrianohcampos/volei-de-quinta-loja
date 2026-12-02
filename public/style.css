@@ -236,3 +236,11 @@ img.placeholder { object-fit: contain !important; padding: 18%; opacity: .35; ba
 .field input.locked { background: var(--navy-800); color: var(--muted); border-style: dashed; cursor: not-allowed; }
 .cep-help { justify-content: flex-end; font-size: .82rem; padding-bottom: 12px; }
 .cep-err { color: var(--err); font-weight: 600; }
+
+/* Prazo de produção */
+.production-info { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin: 0 0 16px; border-radius: 12px;
+  background: rgba(111,182,236,.08); border: 1px solid rgba(111,182,236,.3); color: var(--tear); }
+.production-info svg { flex: none; }
+.production-label { display: block; color: var(--muted); font-size: .85rem; font-weight: 600; }
+.production-value { display: block; color: var(--tear); font-weight: 700; }
+#summary .production-info { margin-top: 14px; }

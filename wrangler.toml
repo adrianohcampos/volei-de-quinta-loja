@@ -46,6 +46,9 @@ SYNC_INTERVAL_MIN = "60"
 PIX_EXPIRATION_MIN = "30"
 # Remetente dos e-mails (código de login e avisos do pedido). O domínio precisa estar verificado no Resend.
 EMAIL_FROM = "Vôlei de Quinta <loja@acampos.com.br>"
+# Prazo de produção mostrado no carrinho e na finalização (dias úteis)
+PRODUCTION_DAYS_MIN = "3"
+PRODUCTION_DAYS_MAX = "5"
 # Frete usado se a simulação da Vavi não responder
 SHIPPING_FALLBACK_PRICE = "25"
 # Peso usado no frete só quando a Vavi não informar o peso da variação (kg)

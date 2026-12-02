@@ -217,6 +217,11 @@ export async function onRequest(context) {
   try {
     if (!env.DB) throw new HttpError(500, 'Banco D1 não vinculado (binding "DB").');
 
+    if (path === '/config' && m === 'GET') {
+      const min = Number(env.PRODUCTION_DAYS_MIN || 3);
+      const max = Number(env.PRODUCTION_DAYS_MAX || min);
+      return json({ productionDays: { min, max } }, 200, { 'cache-control': 'public, max-age=300' });
+    }
     if (path === '/products' && m === 'GET') {
       await maybeSync(env, waitUntil);
       return json(await listProducts(env), 200, { 'cache-control': 'public, max-age=60' });
