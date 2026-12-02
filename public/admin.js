@@ -56,18 +56,21 @@ async function render(flash = '') {
           ? `<div class="sum"><span>Pix direto</span><span class="tag ${st.pixDireto.startsWith('FALTANDO') ? 'warn' : 'ok'}">${esc(st.pixDireto)}</span></div>`
           : `<div class="sum"><span>Mercado Pago</span><span class="tag ${st.mercadoPago === 'configurado' ? 'ok' : 'warn'}">${esc(st.mercadoPago)}</span></div>`}
         <div class="sum"><span>E-mail (login e avisos)</span><span class="tag ${st.email.startsWith('ativo') ? 'ok' : 'warn'}">${esc(st.email)}</span></div>
+        <div class="sum"><span>WhatsApp (avisos para você)</span><span class="tag ${st.whatsapp.startsWith('ativo') ? 'ok' : 'warn'}">${esc(st.whatsapp)}</span></div>
         <div class="sum"><span>Webhook Vavi</span><span class="tag ${st.webhookConfigured ? 'ok' : 'warn'}">${st.webhookConfigured ? 'configurado' : 'pendente'}</span></div>
         <div class="sum"><span>Última sincronização</span><span>${dt(st.lastSync)}</span></div>
         <div class="row" style="margin-top:12px">
           <button class="btn sm" data-act="sync">Sincronizar catálogo agora</button>
           <button class="btn sm ghost" data-act="setup-webhook">${st.webhookConfigured ? 'Reconfigurar' : 'Configurar'} webhook Vavi</button>
           ${st.webhookConfigured ? '<button class="btn sm ghost" data-act="ping-webhook">Testar webhook</button>' : ''}
+          ${st.whatsapp.startsWith('ativo') ? '<button class="btn sm ghost" data-act="test-whatsapp">Testar WhatsApp</button>' : ''}
         </div>
       </div>
       <div class="panel">
         <h3>Diagnóstico</h3>
         <p class="muted" style="font-size:.8rem;margin:0">Resultado da última sincronização:</p>
         <pre>${esc(JSON.stringify(st.lastSyncStats, null, 1) || '—')}</pre>
+        ${st.lastWhatsappError ? `<p class="muted" style="font-size:.8rem;margin:0">Último erro do WhatsApp:</p><pre>${esc(st.lastWhatsappError)}</pre>` : ''}
         ${st.lastEmailError ? `<p class="muted" style="font-size:.8rem;margin:0">Último erro de envio de e-mail:</p><pre>${esc(st.lastEmailError)}</pre>` : ''}
         <form id="test-ship" class="row" style="margin:0 0 10px;flex-wrap:nowrap">
           <div class="field" style="flex:1;margin:0"><label for="ts-cep">Testar cotação de frete (CEP)</label><input id="ts-cep" inputmode="numeric" placeholder="01310-100"></div>
@@ -91,7 +94,7 @@ async function render(flash = '') {
         <thead><tr><th>Pedido</th><th>Data</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Status</th><th></th></tr></thead>
         <tbody>${orders.map((o) => {
           const [label, cls] = STATUS[o.rawStatus] || [o.rawStatus, ''];
-          return `<tr>
+          return `<tr id="row-${esc(o.id)}" class="${location.hash === '#' + o.id ? 'hl' : ''}">
             <td><a href="/#/pedido/${esc(o.id)}?t=${esc(o.accessToken)}" target="_blank">${esc(o.id)}</a>${o.nsu ? `<br><small class="muted">${esc(o.nsu)}</small>` : ''}</td>
             <td>${dt(o.createdAt)}</td>
             <td>${esc(o.buyer.name)}<br><small class="muted">${esc(o.buyer.phone)} · ${esc(o.buyer.city)}/${esc(o.buyer.state)}</small></td>
@@ -128,6 +131,7 @@ root.addEventListener('click', async (e) => {
     if (act === 'sync') r = await api('/sync', 'POST');
     if (act === 'setup-webhook') r = await api('/setup-webhook', 'POST');
     if (act === 'ping-webhook') r = await api('/ping-webhook', 'POST');
+    if (act === 'test-whatsapp') r = await api('/test-whatsapp', 'POST');
     if (act === 'resend') r = await api(`/orders/${b.dataset.id}/resend`, 'POST');
     if (act === 'check') r = await api(`/orders/${b.dataset.id}/check-payment`, 'POST');
     if (act === 'mark-paid') {
@@ -143,5 +147,10 @@ root.addEventListener('click', async (e) => {
     if (err.message !== '401') render(`<div class="msg err">${esc(err.message)}</div>`);
   } finally { b.disabled = false; b.textContent = old; }
 });
+// Link do WhatsApp (/admin#VQ...): destaca e rola até o pedido
+let scrolledTo = '';
+const scrollToOrder = () => { const id = location.hash.slice(1); const el = id && document.getElementById('row-' + id); if (el && scrolledTo !== id) { scrolledTo = id; el.scrollIntoView({ block: 'center' }); } };
+new MutationObserver(scrollToOrder).observe(root, { childList: true });
+window.addEventListener('hashchange', () => render());
 document.getElementById('logout').onclick = (e) => { e.preventDefault(); sessionStorage.removeItem('vq_admin'); key = ''; login(); };
 render();

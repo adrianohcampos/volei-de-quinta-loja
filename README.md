@@ -104,6 +104,8 @@ No Worker: **Settings → Variables and Secrets → Add**. Escolha o tipo **Secr
 | `PIX_MERCHANT_CITY` | Cidade do titular (sem acento, até 15 letras) |
 | `CONTACT_WHATSAPP` | WhatsApp do organizador, só números com DDI (ex.: `5511999998888`). Opcional. |
 | `RESEND_API_KEY` | Chave do Resend, para o login por e-mail e os avisos do pedido (veja o passo 5.1). Sem ela, a loja funciona normalmente, só sem login e sem e-mails. |
+| `CALLMEBOT_PHONE` | Seu WhatsApp com DDI, para receber os avisos de pedido (ex.: `+5551999991234`). Opcional, veja o passo 5.2. |
+| `CALLMEBOT_APIKEY` | Chave que o CallMeBot manda no WhatsApp na ativação (passo 5.2). |
 | `MP_ACCESS_TOKEN` | Só no modo Mercado Pago |
 
 A chave Pix, o nome e o WhatsApp ficam como segredos (e não no `wrangler.toml`) porque o repositório é público.
@@ -131,6 +133,25 @@ O plano grátis do Resend envia até 100 e-mails por dia (3.000 por mês). A loj
 6. O remetente está no `wrangler.toml` como `EMAIL_FROM = "Vôlei de Quinta <loja@acampos.com.br>"`. Pode trocar o `loja@` por qualquer endereço do domínio verificado.
 
 Para conferir, abra o painel e veja **"E-mail (login e avisos)"** como *ativo*. Depois clique em **Entrar** na loja e peça um código para o seu e-mail. Se algo falhar, o painel mostra o último erro de envio em *Diagnóstico*.
+
+### 5.2. Avisos de pedido no seu WhatsApp (CallMeBot, grátis)
+
+A loja manda uma mensagem no **seu** WhatsApp quando:
+- **entra um pedido novo**, com o valor exato do Pix para conferir no extrato, o cliente, os itens, o frete e a cidade;
+- **o cliente toca em "Já paguei"**;
+- **um pedido é pago pelo Mercado Pago**, no modo Mercado Pago, para você converter na Vavi;
+- **a Vavi recusa ou descarta um pedido**.
+
+Cada mensagem traz um link que abre o painel já no pedido, destacado, para você clicar em *Marcar como pago*.
+
+Para ativar:
+1. Salve o número **+34 644 71 81 99** nos contatos do seu celular (com qualquer nome).
+2. Mande pelo WhatsApp para esse contato a mensagem: `I allow callmebot to send me messages`
+3. O bot responde com a sua **APIKEY**. Se não chegar em 2 minutos, tente de novo depois de 24 horas.
+4. No Worker, cadastre os segredos `CALLMEBOT_PHONE` (seu número com +55) e `CALLMEBOT_APIKEY`.
+5. No painel, clique em **Testar WhatsApp**.
+
+O CallMeBot grátis é só para uso pessoal, ou seja, mensagens para você mesmo, que é o caso aqui. Ele não envia mensagens para os clientes; para eles, os avisos vão por e-mail.
 
 ### 6. Ligar os avisos da Vavi (uma vez)
 
@@ -167,6 +188,7 @@ Se não quiser produzir esse pedido de teste, descarte o rascunho na Vavi.
 ## Rotina do organizador
 
 **Pix direto:**
+0. Com o WhatsApp ligado (passo 5.2), o aviso de pedido novo chega no seu celular com o valor exato. Toque no link para abrir o pedido no painel.
 1. Pedido com a etiqueta **"Cliente avisou que pagou"** (ou comprovante no WhatsApp): abra o extrato do banco e procure um Pix com o **valor exato** do pedido.
 2. Achou? Clique em **Marcar como pago**. O pedido vai sozinho para a Vavi e o cliente vê "Pagamento confirmado".
 3. Pedido que nunca foi pago: clique em **Cancelar**, ou deixe expirar sozinho em 48 h. Se o Pix cair depois, ainda dá para marcar como pago.
@@ -220,6 +242,7 @@ npm run dev                      # http://localhost:8787
 | Publicação falhou | Abra o build e veja o log. Erros comuns: `database_id` inválido no `wrangler.toml`, ou o nome do Worker diferente do `name` do `wrangler.toml`. |
 | Frete sempre "Entrega padrão R$ 25" | A resposta da cotação da Vavi veio num formato não reconhecido. O painel mostra a resposta bruta em "Diagnóstico"; me mande esse texto que ajusto a leitura. |
 | "Não foi possível gerar o Pix" (Mercado Pago) | Falta chave Pix na conta do Mercado Pago, o token é de teste, ou o e-mail do comprador é o mesmo da conta vendedora. |
+| Aviso no WhatsApp não chega | No painel, veja *WhatsApp* e clique em **Testar WhatsApp**. "APIKey is invalid" = chave errada; refaça a ativação. O número deve ter +55 e DDD. |
 | Login: "ainda não foi configurado" | Falta o segredo `RESEND_API_KEY` (passo 5.1). |
 | Login: "Não conseguimos enviar o e-mail" | Domínio ainda não verificado no Resend, ou `EMAIL_FROM` com um domínio diferente do verificado. Veja o erro em *Diagnóstico* no painel. |
 | Login: erro "no such table: login_codes" | Falta rodar a migração `0003_contas.console.sql` (seção *Mudanças no banco*). |
@@ -229,6 +252,7 @@ npm run dev                      # http://localhost:8787
 ## Custos
 
 - **Resend (e-mails):** grátis até 100 por dia.
+- **CallMeBot (WhatsApp do organizador):** grátis para uso pessoal.
 - **Cloudflare Workers + D1:** grátis (até 100 mil requisições por dia, sobra para um grupo).
 - **Endereço `.workers.dev`:** grátis.
 - **Pix direto:** sem taxa (pessoa física normalmente não paga para receber Pix; confira com o seu banco).
@@ -247,6 +271,7 @@ src/
   pix.js                    Pix direto (código copia e cola + QR Code)
   auth.js                   login por e-mail + código, sessão, perfil e endereços
   email.js                  envio pelo Resend: código de login e avisos do pedido
+  whatsapp.js               avisos de pedido no WhatsApp do organizador (CallMeBot)
   mercadopago.js            Pix do Mercado Pago
   vavi.js                   cliente da API Vavi
 schema.sql                  tabelas do banco (versão comentada)

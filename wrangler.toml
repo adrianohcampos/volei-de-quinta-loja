@@ -62,4 +62,5 @@ ALLOW_FACTORY_PICKUP = "false"
 #   PIX_KEY, PIX_MERCHANT_NAME, PIX_MERCHANT_CITY   (modo pix_direto)
 #   CONTACT_WHATSAPP                                (opcional)
 #   RESEND_API_KEY                                  (login por e-mail e avisos do pedido)
+#   CALLMEBOT_PHONE, CALLMEBOT_APIKEY               (avisos de pedido no seu WhatsApp)
 #   MP_ACCESS_TOKEN                                 (só no modo mercadopago)

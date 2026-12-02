@@ -5,6 +5,7 @@ import { simulateShipping, createIntegrationOrder } from './vavi.js';
 import { createPixPayment, getPayment, webhookKey } from './mercadopago.js';
 import { pixConfig, buildPixPayload, qrSvgDataUrl } from './pix.js';
 import { notifyOrder } from './email.js';
+import { notifyAdmin } from './whatsapp.js';
 import { getAddress, rememberAddress, updateProfile } from './auth.js';
 import {
   HttpError, nowSec, num, round2, onlyDigits, clean, isValidCPF, randomId, randomToken, parseJSON, formatCep,
@@ -276,6 +277,7 @@ export async function createCheckout(env, origin, body, session = null) {
     )
       .bind(id, accessToken, buyer.email, now, now, JSON.stringify(buyer), JSON.stringify(priced.lines), priced.subtotal, option.price, option.name, total, expiresAt, payload)
       .run();
+    await notifyAdmin(env, id, 'novo');
     return { orderId: id, token: accessToken };
   }
 
@@ -314,6 +316,7 @@ export async function createCheckout(env, origin, body, session = null) {
     pix_ticket_url: pix.ticketUrl,
     mp_checked_at: now,
   });
+  await notifyAdmin(env, id, 'novo');
   return { orderId: id, token: accessToken };
 }
 
@@ -325,7 +328,10 @@ export function paymentMode(env) {
 // O cliente avisa que pagou (só sinaliza para o organizador conferir o extrato)
 export async function reportPaid(env, order) {
   if (order.payment_method !== 'pix_direto' || order.status !== 'aguardando_pagamento') return order;
-  if (!order.customer_reported_at) await updateOrder(env, order.id, { customer_reported_at: nowSec() });
+  if (!order.customer_reported_at) {
+    await updateOrder(env, order.id, { customer_reported_at: nowSec() });
+    await notifyAdmin(env, order.id, 'avisou_pagamento');
+  }
   return getOrder(env, order.id);
 }
 
@@ -340,6 +346,7 @@ export async function markPaidManually(env, id) {
   if ((res.meta?.changes ?? 0) === 0) throw new HttpError(400, 'Pedido não está aguardando Pix direto.');
   const sent = await sendOrderToVavi(env, await getOrder(env, id));
   await notifyOrder(env, id, 'pago');
+  if (sent?.status === 'erro_vavi') await notifyAdmin(env, id, 'erro_vavi');
   return sent;
 }
 
@@ -370,8 +377,9 @@ export async function applyPayment(env, order, payment) {
       .bind(nowSec(), nowSec(), order.id)
       .run();
     if ((res.meta?.changes ?? 0) > 0) {
-      await sendOrderToVavi(env, await getOrder(env, order.id));
+      const sent = await sendOrderToVavi(env, await getOrder(env, order.id));
       await notifyOrder(env, order.id, 'pago');
+      await notifyAdmin(env, order.id, sent?.status === 'erro_vavi' ? 'erro_vavi' : 'pago_auto');
     }
   } else if (['rejected', 'cancelled', 'refunded', 'charged_back'].includes(status)) {
     if (order.status === 'aguardando_pagamento') {
@@ -524,6 +532,10 @@ export async function handleVaviEvent(env, evt) {
       return { ignored: evt.eventType };
   }
   await updateOrder(env, order.id, f);
+
+  // Avisos ao organizador no WhatsApp
+  if (evt.eventType === 'integration_order.failed') await notifyAdmin(env, order.id, 'erro_vavi');
+  if (evt.eventType === 'integration_order.discarded') await notifyAdmin(env, order.id, 'descartado');
 
   // Avisos por e-mail ao cliente (cada um é enviado uma vez só)
   const vs = String(f.vavi_status || '');

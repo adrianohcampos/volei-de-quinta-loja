@@ -13,6 +13,7 @@ import {
   deleteAddress, importFromOrder,
 } from './auth.js';
 import { emailEnabled } from './email.js';
+import { whatsappEnabled, sendWhatsapp } from './whatsapp.js';
 import { webhookKey } from './mercadopago.js';
 import {
   getToken, getCustomerId, listWebhooks, createWebhook, regenerateWebhookSecret, pingWebhook,
@@ -132,6 +133,8 @@ async function admin(path, request, env, url) {
       lastSimulateRaw: await getSetting(env, 'last_simulate_raw'),
       email: emailEnabled(env) ? `ativo · remetente ${env.EMAIL_FROM || 'onboarding@resend.dev'}` : 'desligado (falta RESEND_API_KEY)',
       lastEmailError: await getSetting(env, 'last_email_error'),
+      whatsapp: whatsappEnabled(env) ? `ativo · +${String(env.CALLMEBOT_PHONE).replace(/\D/g, '').slice(0, 2)} •••• ${String(env.CALLMEBOT_PHONE).replace(/\D/g, '').slice(-4)}` : 'desligado (falta CALLMEBOT_PHONE / CALLMEBOT_APIKEY)',
+      lastWhatsappError: await getSetting(env, 'last_whatsapp_error'),
       lastCatalogRaw: await getSetting(env, 'last_catalog_raw'),
       lastDesignRaw: await getSetting(env, 'last_design_raw'),
       mpWebhookUrl: `${env.PUBLIC_URL || url.origin}/api/webhooks/mercadopago?k=${await webhookKey(env)}`,
@@ -160,6 +163,12 @@ async function admin(path, request, env, url) {
       respostaBruta: r.raw,
       resultado: r.options.length ? 'ok' : 'NENHUMA opção reconhecida: a loja usaria a Entrega padrão',
     });
+  }
+  if (path === '/admin/test-whatsapp' && m === 'POST') {
+    if (!whatsappEnabled(env)) throw new HttpError(400, 'Cadastre os segredos CALLMEBOT_PHONE e CALLMEBOT_APIKEY no Worker.');
+    const r = await sendWhatsapp(env, `✅ *Teste da loja Vôlei de Quinta*\nOs avisos de pedido vão chegar aqui. ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`);
+    if (!r.ok) throw new HttpError(502, `CallMeBot recusou: ${r.body || r.error}`);
+    return json({ ok: true });
   }
   if (path === '/admin/sync' && m === 'POST') return json(await runSync(env, { detailsLimit: 40 }));
   if (path === '/admin/setup-webhook' && m === 'POST') return json(await setupVaviWebhook(env, url.origin));
