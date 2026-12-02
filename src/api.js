@@ -5,7 +5,7 @@ import { maybeSync, runSync, listProducts, getProduct, priceItems } from './cata
 import {
   quoteShipping, createCheckout, refreshPayment, expireIfNeeded, publicOrder,
   handleMercadoPagoWebhook, handleVaviEvent, sendOrderToVavi,
-  paymentMode, reportPaid, markPaidManually, cancelManually, simulateFreight,
+  paymentMode, reportPaid, markPaidManually, cancelManually, simulateFreight, buildPackage,
 } from './orders.js';
 import { pixConfig } from './pix.js';
 import {
@@ -141,10 +141,18 @@ async function admin(path, request, env, url) {
     const b = await readJson(request);
     const cep = String(b.cep || '').replace(/\D/g, '');
     if (cep.length !== 8) throw new HttpError(400, 'CEP inválido.');
-    const v = await env.DB.prepare('SELECT price, promo_price FROM variations WHERE active = 1 LIMIT 1').first();
-    const subtotal = v ? (v.promo_price && v.promo_price < v.price ? v.promo_price : v.price) : 50;
-    const r = await simulateFreight(env, cep, subtotal, 1);
+    // Item de teste: o SKU informado ou a primeira variação à venda; quantidade opcional
+    const v = b.sku
+      ? await env.DB.prepare('SELECT sku, price, promo_price FROM variations WHERE sku = ? AND active = 1').bind(String(b.sku)).first()
+      : await env.DB.prepare('SELECT sku, price, promo_price FROM variations WHERE active = 1 LIMIT 1').first();
+    if (!v) throw new HttpError(400, 'Nenhum produto à venda para testar.');
+    const qty = Math.min(50, Math.max(1, Math.floor(Number(b.qty) || 1)));
+    const unit = v.promo_price && v.promo_price < v.price ? v.promo_price : v.price;
+    const pkg = await buildPackage(env, [{ sku: v.sku, qty }]);
+    const r = await simulateFreight(env, cep, Math.round(unit * qty * 100) / 100, pkg);
     return json({
+      item: `${qty}× ${v.sku}`,
+      medidas: pkg.usedRealMeasures ? 'reais (da Vavi)' : `estimadas (ITEM_WEIGHT_KG = ${env.ITEM_WEIGHT_KG || 0.25} kg)`,
       enviado: r.request,
       httpStatus: r.status,
       opcoesNaLoja: r.options,

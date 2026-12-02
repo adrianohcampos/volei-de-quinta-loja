@@ -83,16 +83,45 @@ export function parseShippingOptions(data, allowPickup) {
     .slice(0, 6);
 }
 
+// Monta o pacote com as medidas reais de cada variação (vindas da Vavi:
+// weightKg, widthCm, heightCm, depthCm). As peças são empilhadas: a altura soma,
+// largura e comprimento usam a maior peça. Sem medidas, usa ITEM_WEIGHT_KG.
+export async function buildPackage(env, items) {
+  const fallbackKg = num(env.ITEM_WEIGHT_KG, 0.25);
+  let weight = 0, heightMm = 0, widthMm = 0, lengthMm = 0, measured = 0, units = 0;
+  for (const it of items) {
+    const qty = Math.max(1, Math.floor(Number(it.qty) || 1));
+    units += qty;
+    const row = await env.DB.prepare('SELECT raw FROM variations WHERE sku = ?').bind(String(it.sku)).first();
+    const v = parseJSON(row?.raw, {}) || {};
+    const kg = num(v.weightKg ?? v.weight ?? v.pesoKg, NaN);
+    const w = num(v.widthCm ?? v.width ?? v.larguraCm, NaN);
+    const h = num(v.heightCm ?? v.height ?? v.alturaCm, NaN);
+    const d = num(v.depthCm ?? v.lengthCm ?? v.length ?? v.depth ?? v.comprimentoCm, NaN);
+    if (Number.isFinite(kg) && kg > 0) { weight += kg * qty; measured++; } else weight += fallbackKg * qty;
+    heightMm += (Number.isFinite(h) && h > 0 ? h * 10 : 20) * qty;
+    if (Number.isFinite(w) && w > 0) widthMm = Math.max(widthMm, w * 10);
+    if (Number.isFinite(d) && d > 0) lengthMm = Math.max(lengthMm, d * 10);
+  }
+  return {
+    weight: round2(Math.max(weight, 0.05)),
+    height: Math.round(Math.min(Math.max(heightMm, 20), 1000)),
+    width: Math.round(widthMm || 300),
+    length: Math.round(lengthMm || 400),
+    units,
+    usedRealMeasures: measured === items.length && items.length > 0,
+  };
+}
+
 // Chama o /Simulate da Vavi e lê as opções. Guarda a resposta bruta para o painel.
-export async function simulateFreight(env, cepDigits, subtotal, qty) {
-  const perItemKg = num(env.ITEM_WEIGHT_KG, 0.25);
+export async function simulateFreight(env, cepDigits, subtotal, pkg) {
   const request = {
     zipCode: formatCep(cepDigits),
     amount: subtotal,
-    weight: round2(qty * perItemKg),
-    height: Math.min(400, 40 + qty * 20),
-    width: 300,
-    length: 400,
+    weight: pkg.weight,
+    height: pkg.height,
+    width: pkg.width,
+    length: pkg.length,
   };
   let status = null;
   let raw = '';
@@ -119,7 +148,8 @@ export async function quoteShipping(env, { cep, items }) {
   const priced = await priceItems(env, items);
   if (!priced.lines.length) throw new HttpError(400, 'Carrinho vazio ou produtos indisponíveis.');
 
-  let { options } = await simulateFreight(env, digits, priced.subtotal, priced.qty);
+  const pkg = await buildPackage(env, priced.lines.map((l) => ({ sku: l.sku, qty: l.qty })));
+  let { options } = await simulateFreight(env, digits, priced.subtotal, pkg);
   if (!options.length) {
     options = [{ name: 'Entrega padrão', price: num(env.SHIPPING_FALLBACK_PRICE, 25), days: null }];
   }

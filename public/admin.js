@@ -71,6 +71,7 @@ async function render(flash = '') {
         ${st.lastEmailError ? `<p class="muted" style="font-size:.8rem;margin:0">Último erro de envio de e-mail:</p><pre>${esc(st.lastEmailError)}</pre>` : ''}
         <form id="test-ship" class="row" style="margin:0 0 10px;flex-wrap:nowrap">
           <div class="field" style="flex:1;margin:0"><label for="ts-cep">Testar cotação de frete (CEP)</label><input id="ts-cep" inputmode="numeric" placeholder="01310-100"></div>
+          <div class="field" style="width:70px;margin:0"><label for="ts-qty">Qtd.</label><input id="ts-qty" inputmode="numeric" value="1"></div>
           <button class="btn sm" style="align-self:end">Testar</button>
         </form>
         <pre id="ts-out" hidden></pre>
@@ -113,7 +114,7 @@ root.addEventListener('submit', async (e) => {
   const out = document.getElementById('ts-out');
   out.hidden = false; out.textContent = 'Consultando a Vavi…';
   try {
-    const res = await fetch('/api/admin/test-shipping', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ cep: document.getElementById('ts-cep').value }) });
+    const res = await fetch('/api/admin/test-shipping', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ cep: document.getElementById('ts-cep').value, qty: document.getElementById('ts-qty').value }) });
     out.textContent = JSON.stringify(await res.json(), null, 2);
   } catch (err) { out.textContent = err.message; }
 });

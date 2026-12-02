@@ -48,7 +48,7 @@ PIX_EXPIRATION_MIN = "30"
 EMAIL_FROM = "Vôlei de Quinta <loja@acampos.com.br>"
 # Frete usado se a simulação da Vavi não responder
 SHIPPING_FALLBACK_PRICE = "25"
-# Peso estimado de cada camiseta embalada (kg), usado na cotação de frete
+# Peso usado no frete só quando a Vavi não informar o peso da variação (kg)
 ITEM_WEIGHT_KG = "0.25"
 # "true" para mostrar a opção "Retirada na Fábrica" da Vavi
 ALLOW_FACTORY_PICKUP = "false"
