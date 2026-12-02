@@ -88,6 +88,26 @@ export async function quoteShipping(env, { cep, items }) {
 }
 
 // ------------------------------------------------------------------ Checkout
+// Cidade, UF (e rua/bairro, quando o CEP for de rua) vêm sempre da base de CEPs,
+// para o endereço bater com o CEP mesmo se alguém alterar a página.
+async function enforceCepAddress(env, buyer) {
+  let a;
+  try {
+    const res = await fetch(`${(env.CEP_API_BASE || 'https://viacep.com.br/ws').replace(/\/$/, '')}/${buyer.cep}/json/`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return;
+    a = await res.json();
+  } catch {
+    return; // serviço de CEP fora do ar: não trava a venda
+  }
+  if (a?.erro) throw new HttpError(400, 'CEP não encontrado. Confira os números.');
+  if (a?.localidade) buyer.city = clean(a.localidade, 80);
+  if (a?.uf) buyer.state = clean(a.uf, 2).toUpperCase();
+  if (a?.logradouro) buyer.street = clean(a.logradouro, 120);
+  if (a?.bairro) buyer.neighborhood = clean(a.bairro, 80);
+}
+
 function validateBuyer(b = {}) {
   const buyer = {
     name: clean(b.name, 100).replace(/\s+/g, ' '),
@@ -130,6 +150,7 @@ export async function createCheckout(env, origin, body, session = null) {
     }
   }
   const buyer = validateBuyer(raw);
+  await enforceCepAddress(env, buyer);
   const priced = await priceItems(env, body.items);
   if (!priced.lines.length) throw new HttpError(400, 'Carrinho vazio ou produtos indisponíveis.');
   if (priced.lines.length !== (body.items || []).length) {

@@ -231,3 +231,8 @@ img.placeholder { object-fit: contain !important; padding: 18%; opacity: .35; ba
 .order-row:last-child { border-bottom: 0; }
 .order-row:hover b { color: var(--gold); }
 .tag-mini { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 999px; background: var(--navy-600); font-size: .72rem; }
+
+/* CEP no checkout */
+.field input.locked { background: var(--navy-800); color: var(--muted); border-style: dashed; cursor: not-allowed; }
+.cep-help { justify-content: flex-end; font-size: .82rem; padding-bottom: 12px; }
+.cep-err { color: var(--err); font-weight: 600; }

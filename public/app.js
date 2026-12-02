@@ -335,27 +335,40 @@ async function viewCart() {
 // ---------- checkout ----------
 async function viewCheckout() {
   document.title = 'Finalizar · Vôlei de Quinta';
-  const ship = store.get('vq_ship', null);
+  let ship = store.get('vq_ship', null);
   if (!cart.length || !ship) { location.hash = '#/carrinho'; return; }
   const r = await repriceCart();
-  const opt = ship.options[ship.index];
   const c = me?.customer || null;
   const saved = c ? { name: c.name, phone: c.phone } : store.get('vq_buyer', {});
   const v = (k, d = '') => esc(saved[k] ?? d);
-  const addrs = (me?.addresses || []).filter((a) => a.cep === digits(ship.cep));
-  let addressId = addrs[0]?.id || null; // endereço salvo escolhido (null = digitar novo)
+  const addrs = me?.addresses || [];
+  const fmtCep = (d) => digits(d).slice(0, 8).replace(/^(\d{5})(\d)/, '$1-$2');
+  let addressId = addrs.find((a) => a.cep === digits(ship.cep))?.id || null; // endereço salvo escolhido (null = digitar)
   let editCpf = !c?.hasCpf;
+  let quoting = false;
+  let cepOk = true;      // CEP digitado foi encontrado
+  let lookedUp = '';     // último CEP consultado
+  const LOCKABLE = ['street', 'neighborhood', 'city', 'state'];
+  const prefill = !c && digits(saved.cep) === digits(ship.cep); // visitante: dados guardados no aparelho
 
-  const addrForm = () => `
-    <div class="grid-form">
-      <div class="field c2"><label for="cep">CEP</label><input id="cep" value="${esc(ship.cep)}" readonly title="Para mudar o CEP, volte ao carrinho"></div>
-      <div class="field c4"><label for="street">Rua</label><input id="street" autocomplete="address-line1" value="${c ? '' : v('street')}" required></div>
-      <div class="field c2"><label for="number">Número</label><input id="number" value="${c ? '' : v('number')}" required></div>
-      <div class="field c4"><label for="complement">Complemento</label><input id="complement" autocomplete="address-line2" value="${c ? '' : v('complement')}"></div>
-      <div class="field c2"><label for="neighborhood">Bairro</label><input id="neighborhood" value="${c ? '' : v('neighborhood')}" required></div>
-      <div class="field c3"><label for="city">Cidade</label><input id="city" value="${c ? '' : v('city')}" required></div>
-      <div class="field c1"><label for="state">UF</label><input id="state" maxlength="2" value="${c ? '' : v('state')}" required></div>
-    </div>`;
+  function summaryHTML() {
+    const opt = ship?.options?.[ship.index];
+    return `
+      ${cart.map((l) => `<div class="sum"><span>${l.qty}× ${esc(l.name)} <small>(${esc(l.variant)})</small></span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
+      <h3 style="margin:14px 0 4px">Frete${ship ? ` <small class="muted" style="text-transform:none;font-family:inherit;font-size:.8rem">para ${esc(fmtCep(ship.cep))}</small>` : ''}</h3>
+      ${quoting ? '<p class="muted"><span class="pulse"></span>Calculando frete…</p>'
+        : ship ? `<div class="ship-opts">${ship.options.map((o, i) => `
+            <label class="ship-opt"><input type="radio" name="ship" value="${i}" ${i === ship.index ? 'checked' : ''}>
+              <span class="grow">${esc(o.name)}${o.days != null ? `<small>até ${esc(o.days)} dias úteis após a produção</small>` : ''}</span><strong>${o.price === 0 ? 'Grátis' : brl(o.price)}</strong></label>`).join('')}</div>`
+        : '<p class="muted">Informe um CEP válido para calcular o frete.</p>'}
+      <div class="sum" style="margin-top:10px"><span>Subtotal</span><span>${brl(r.subtotal)}</span></div>
+      <div class="sum"><span>Frete</span><span>${opt && !quoting ? brl(opt.price) : '—'}</span></div>
+      <div class="sum total"><span>Total</span><span>${opt && !quoting ? brl(r.subtotal + opt.price) : '—'}</span></div>`;
+  }
+  const drawSummary = () => {
+    document.getElementById('summary').innerHTML = summaryHTML();
+    document.getElementById('pay').disabled = quoting || !ship || (!addressId && !cepOk);
+  };
 
   function render() {
     app.innerHTML = `
@@ -377,52 +390,123 @@ async function viewCheckout() {
           <h3 style="margin-top:10px">Endereço de entrega</h3>
           ${addrs.length ? `<div class="ship-opts" style="margin-bottom:12px">${addrs.map((a) => `
             <label class="ship-opt"><input type="radio" name="addr" value="${esc(a.id)}" ${addressId === a.id ? 'checked' : ''}>
-              <span class="grow">${esc(a.street)}, ${esc(a.number)}${a.complement ? ' · ' + esc(a.complement) : ''}<small>${esc(a.neighborhood)} · ${esc(a.city)}/${esc(a.state)}</small></span></label>`).join('')}
+              <span class="grow">${esc(a.street)}, ${esc(a.number)}${a.complement ? ' · ' + esc(a.complement) : ''}<small>${esc(a.neighborhood)} · ${esc(a.city)}/${esc(a.state)} · ${esc(fmtCep(a.cep))}</small></span></label>`).join('')}
             <label class="ship-opt"><input type="radio" name="addr" value="" ${addressId ? '' : 'checked'}><span class="grow">Outro endereço</span></label>
           </div>` : ''}
-          <div id="addr-form" ${addressId ? 'hidden' : ''}>${addrForm()}</div>
+          <div id="addr-form" ${addressId ? 'hidden' : ''}>
+            <div class="grid-form">
+              <div class="field c2"><label for="cep">CEP</label><input id="cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" value="${esc(fmtCep(ship.cep))}" required></div>
+              <div class="field c4 cep-help" id="cep-msg"><a href="https://buscacepinter.correios.com.br/app/endereco/index.php" target="_blank" rel="noopener">Não sei meu CEP</a></div>
+              <div class="field c4"><label for="street">Rua</label><input id="street" autocomplete="address-line1" value="${prefill ? v('street') : ''}" required></div>
+              <div class="field c2"><label for="number">Número</label><input id="number" value="${prefill ? v('number') : ''}" required></div>
+              <div class="field c4"><label for="complement">Complemento</label><input id="complement" autocomplete="address-line2" value="${prefill ? v('complement') : ''}"></div>
+              <div class="field c2"><label for="neighborhood">Bairro</label><input id="neighborhood" value="${prefill ? v('neighborhood') : ''}" required></div>
+              <div class="field c3"><label for="city">Cidade</label><input id="city" value="${prefill ? v('city') : ''}" required></div>
+              <div class="field c1"><label for="state">UF</label><input id="state" maxlength="2" value="${prefill ? v('state') : ''}" required></div>
+            </div>
+          </div>
         </div>
         <div class="panel">
           <h3>Resumo</h3>
-          ${cart.map((l) => `<div class="sum"><span>${l.qty}× ${esc(l.name)} <small>(${esc(l.variant)})</small></span><span>${brl(l.price * l.qty)}</span></div>`).join('')}
-          <div class="sum"><span>Frete · ${esc(opt.name)}</span><span>${brl(opt.price)}</span></div>
-          <div class="sum total"><span>Total</span><span>${brl(r.subtotal + opt.price)}</span></div>
+          <div id="summary"></div>
           <div id="ck-msg"></div>
           <button class="btn block" id="pay" style="margin-top:14px">Gerar Pix</button>
           <p class="muted center" style="font-size:.8rem;margin:10px 0 0">Na próxima tela aparecem o QR Code e o Pix Copia e Cola. Seus dados são usados apenas para pagamento e entrega.</p>
         </div>
       </form>`;
-    wire();
-  }
-
-  function wire() {
+    drawSummary();
     const mask = (el, fn) => el && el.addEventListener('input', () => (el.value = fn(digits(el.value))));
     mask(document.getElementById('cpf'), (d) => d.slice(0, 11).replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d)/, '$1.$2').replace(/(\d{3})(\d{1,2})$/, '$1-$2'));
     mask(document.getElementById('phone'), (d) => d.slice(0, 11).replace(/^(\d{2})(\d)/, '($1) $2').replace(/(\d{4,5})(\d{4})$/, '$1-$2'));
-    // Preenche o endereço pelo CEP (ViaCEP, gratuito)
-    if (!addressId && (c || !saved.street || digits(saved.cep) !== digits(ship.cep))) {
-      fetch(`https://viacep.com.br/ws/${digits(ship.cep)}/json/`).then((x) => x.json()).then((a) => {
-        if (a.erro) return;
-        const set = (id, val) => { const el = document.getElementById(id); if (el && val && !el.value) el.value = val; };
-        set('street', a.logradouro); set('neighborhood', a.bairro); set('city', a.localidade); set('state', a.uf);
-      }).catch(() => {});
-    }
+    const cepEl = document.getElementById('cep');
+    cepEl.addEventListener('input', () => { cepEl.value = fmtCep(cepEl.value); if (digits(cepEl.value).length === 8) onCep(); });
+    cepEl.addEventListener('change', onCep); // ao sair do campo
+    if (!addressId) lookupCep(digits(ship.cep), { keepTyped: prefill });
   }
+
+  // Busca o endereço do CEP e trava os campos que o CEP define
+  async function lookupCep(cep, { keepTyped = false } = {}) {
+    lookedUp = cep;
+    const msg = document.getElementById('cep-msg');
+    let a = null;
+    try { a = await (await fetch(`https://viacep.com.br/ws/${cep}/json/`)).json(); } catch { a = null; }
+    if (lookedUp !== cep) return; // usuário já digitou outro CEP
+    if (a && a.erro) {
+      cepOk = false;
+      msg.innerHTML = '<span class="cep-err">CEP não encontrado. Confira os números.</span>';
+      for (const id of LOCKABLE) { const el = document.getElementById(id); el.value = ''; el.readOnly = false; el.classList.remove('locked'); }
+      drawSummary();
+      return false;
+    }
+    cepOk = true;
+    msg.innerHTML = '<a href="https://buscacepinter.correios.com.br/app/endereco/index.php" target="_blank" rel="noopener">Não sei meu CEP</a>';
+    if (!a) return true; // serviço de CEP fora do ar: deixa o cliente preencher (o servidor confere depois)
+    const vals = { street: a.logradouro, neighborhood: a.bairro, city: a.localidade, state: a.uf };
+    for (const id of LOCKABLE) {
+      const el = document.getElementById(id);
+      if (vals[id]) { el.value = vals[id]; el.readOnly = true; el.classList.add('locked'); el.title = 'Definido pelo CEP'; }
+      else { if (el.classList.contains('locked') || !keepTyped) el.value = ''; el.readOnly = false; el.classList.remove('locked'); el.title = ''; }
+    }
+    const next = ['street', 'number'].map((id) => document.getElementById(id)).find((el) => !el.readOnly && !el.value);
+    if (next && document.activeElement?.id !== 'name') next.focus();
+    return true;
+  }
+
+  async function requote(cep) {
+    quoting = true; drawSummary();
+    try {
+      const q = await api('/shipping', { method: 'POST', body: { cep, items: cart.map(({ sku, qty }) => ({ sku, qty })) } });
+      ship = { quoteId: q.quoteId, cep: fmtCep(cep), options: q.options, index: 0, subtotal: q.subtotal };
+      store.set('vq_ship', ship);
+    } catch (err) {
+      ship = null;
+      document.getElementById('ck-msg').innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
+    }
+    quoting = false; drawSummary();
+  }
+
+  async function onCep() {
+    const cep = digits(document.getElementById('cep').value);
+    if (cep.length !== 8) { cepOk = false; document.getElementById('cep-msg').innerHTML = '<span class="cep-err">Digite os 8 números do CEP.</span>'; drawSummary(); return; }
+    if (cep === lookedUp && ship && digits(ship.cep) === cep) return;
+    document.getElementById('ck-msg').innerHTML = '';
+    const found = await lookupCep(cep);
+    if (found !== false && cep !== digits(ship?.cep)) await requote(cep);
+  }
+
   render();
 
-  app.onchange = (e) => {
-    if (e.target.name === 'addr') { addressId = e.target.value || null; document.getElementById('addr-form').hidden = !!addressId; if (!addressId) wire(); }
+  app.onchange = async (e) => {
+    if (e.target.name === 'ship') { ship.index = Number(e.target.value); store.set('vq_ship', ship); drawSummary(); }
+    if (e.target.name === 'addr') {
+      addressId = e.target.value || null;
+      document.getElementById('addr-form').hidden = !!addressId;
+      const cep = addressId ? addrs.find((a) => a.id === addressId).cep : digits(document.getElementById('cep').value);
+      if (!addressId) { lookedUp = ''; onCep(); }
+      else if (cep !== digits(ship?.cep)) await requote(cep);
+      else drawSummary();
+    }
   };
-  app.onclick = (e) => { if (e.target.id === 'chg-cpf') { editCpf = true; const keep = { name: document.getElementById('name').value, phone: document.getElementById('phone').value }; render(); document.getElementById('name').value = keep.name; document.getElementById('phone').value = keep.phone; document.getElementById('cpf').focus(); } };
+  app.onclick = (e) => {
+    if (e.target.id !== 'chg-cpf') return;
+    editCpf = true;
+    const keep = Object.fromEntries(['name', 'phone', 'cep', ...LOCKABLE, 'number', 'complement'].map((id) => [id, document.getElementById(id)?.value]));
+    render();
+    for (const [id, val] of Object.entries(keep)) { const el = document.getElementById(id); if (el && val && !el.readOnly) el.value = val; }
+    document.getElementById('cpf').focus();
+  };
 
   app.onsubmit = async (e) => {
     e.preventDefault();
     const f = (id) => (document.getElementById(id)?.value || '').trim();
+    const msg = document.getElementById('ck-msg');
+    if (!addressId && digits(f('cep')) !== digits(ship?.cep)) { await onCep(); }
+    if (!ship || quoting) { msg.innerHTML = '<div class="msg err">Informe o CEP para calcular o frete.</div>'; return; }
+    if (!addressId && !cepOk) { msg.innerHTML = '<div class="msg err">CEP não encontrado. Confira os números.</div>'; return; }
     const buyer = { name: f('name'), phone: f('phone') };
     if (!c) buyer.email = f('email');
     if (editCpf) buyer.cpf = f('cpf');
-    if (!addressId) Object.assign(buyer, { cep: digits(ship.cep), street: f('street'), number: f('number'), complement: f('complement'), neighborhood: f('neighborhood'), city: f('city'), state: f('state').toUpperCase() });
-    const msg = document.getElementById('ck-msg');
+    if (!addressId) Object.assign(buyer, { cep: digits(f('cep')), street: f('street'), number: f('number'), complement: f('complement'), neighborhood: f('neighborhood'), city: f('city'), state: f('state').toUpperCase() });
     const btn = document.getElementById('pay');
     btn.disabled = true; btn.textContent = 'Gerando Pix…'; msg.innerHTML = '';
     try {
@@ -436,7 +520,7 @@ async function viewCheckout() {
     } catch (err) {
       msg.innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
       btn.disabled = false; btn.textContent = 'Gerar Pix';
-      if (/frete|preços/i.test(err.message)) { store.del('vq_ship'); setTimeout(() => (location.hash = '#/carrinho'), 1800); }
+      if (/frete|preços/i.test(err.message)) await requote(addressId ? addrs.find((a) => a.id === addressId).cep : digits(f('cep')));
     }
   };
   cleanup = () => { app.onsubmit = app.onchange = app.onclick = null; };
