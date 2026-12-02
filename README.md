@@ -66,8 +66,10 @@ O ID não é segredo, então pode ficar no repositório. Se preferir, mande o ID
 ### 3. Criar as tabelas
 
 1. Na página do banco `volei-de-quinta-db`, abra a aba **Console**.
-2. Copie todo o conteúdo do arquivo [`schema.sql`](schema.sql), cole no console e clique em **Execute**.
+2. Abra o arquivo [`schema.console.sql`](schema.console.sql) e clique em **Raw**. Copie a linha inteira, cole no console e clique em **Execute**.
 3. Confira na aba **Tables**: devem aparecer `settings`, `products`, `variations`, `shipping_quotes`, `orders` e `webhook_events`.
+
+O console aceita só uma linha e sem comentários, por isso existe o `schema.console.sql`: é o mesmo `schema.sql` compactado. Colar o `schema.sql` comum dá o erro "No SQL statements detected".
 
 ### 4. Criar o projeto Pages ligado ao GitHub
 
@@ -173,7 +175,7 @@ Commits em outras branches geram uma **prévia** com endereço próprio (`nome-d
 
 ## Mudanças no banco
 
-Quando uma atualização trouxer um arquivo novo em `migrations/`, rode o conteúdo dele uma única vez no **Console** do banco D1, como no passo 3. Instalações novas não precisam: o `schema.sql` já está atualizado.
+Quando uma atualização trouxer um arquivo novo em `migrations/`, rode uma única vez, no **Console** do banco D1, a versão `.console.sql` dele (uma linha, sem comentários), como no passo 3. Instalações novas não precisam: o `schema.sql` já está atualizado.
 
 ## Testar no seu computador (opcional)
 
@@ -221,7 +223,8 @@ src/
   pix.js                    Pix direto (código copia e cola + QR Code)
   mercadopago.js            Pix do Mercado Pago
   vavi.js                   cliente da API Vavi
-schema.sql                  tabelas do banco (rodar no Console do D1)
+schema.sql                  tabelas do banco (versão comentada)
+schema.console.sql          a mesma coisa em uma linha, para colar no Console do D1
 migrations/                 atualizações do banco (só para instalações antigas)
 wrangler.toml               configuração (sem segredos: o repositório é público)
 ```
