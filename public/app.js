@@ -198,9 +198,20 @@ function shipOptionsHTML(ship) {
 }
 
 // ---------- vitrine ----------
-async function viewCatalog() {
+async function viewCatalog(params) {
   const products = await api('/products');
   document.title = 'Loja Vôlei de Quinta';
+  const norm = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  // categorias automáticas, na ordem em que aparecem, com contagem
+  const cats = [];
+  for (const p of products) {
+    const c = cats.find((x) => x.slug === p.category.slug);
+    if (c) c.count++; else cats.push({ ...p.category, count: 1 });
+  }
+  let cat = cats.some((c) => c.slug === params?.get('cat')) ? params.get('cat') : '';
+  let q = params?.get('q') || '';
+  const haystack = (p) => norm([p.name, p.productName, p.category.label, ...(p.colors || [])].join(' '));
+
   app.innerHTML = `
     <section class="hero">
       <div>
@@ -210,9 +221,50 @@ async function viewCatalog() {
       </div>
       <img src="/assets/emblema.webp" alt="Emblema Vôlei de Quinta">
     </section>
-    ${products.length ? `<div class="grid">${products.map(cardHTML).join('')}</div>` : `
+    ${products.length ? `
+      <div class="toolbar">
+        ${cats.length > 1 ? `<div class="cats" role="tablist" aria-label="Categorias">
+          <button class="cat" data-cat="" role="tab">Todos <small>${products.length}</small></button>
+          ${cats.map((c) => `<button class="cat" data-cat="${esc(c.slug)}" role="tab">${esc(c.label)} <small>${c.count}</small></button>`).join('')}
+        </div>` : '<div></div>'}
+        <label class="search">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Z"/></svg>
+          <input id="q" type="search" placeholder="Buscar produto, cor…" value="${esc(q)}" aria-label="Buscar produtos" autocomplete="off">
+        </label>
+      </div>
+      <div id="results"></div>` : `
       <div class="empty panel"><img src="/assets/emblema.webp" alt=""><h2>Em breve</h2><p class="muted">As camisetas estão sendo preparadas. Volte daqui a pouco!</p></div>`}
   `;
+  if (!products.length) return;
+
+  function draw() {
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    // sinônimos comuns: "camisa" acha "camiseta", "chapéu" acha "boné"...
+    const SYN = { camisa: ['camiseta'], camisas: ['camiseta'], blusa: ['camiseta'], chapeu: ['bone'], bones: ['bone'], moleton: ['moletom'], casaco: ['moletom', 'jaqueta'] };
+    const hit = (h, w) => h.includes(w) || (SYN[w] || []).some((x) => h.includes(x));
+    const list = products.filter((p) => (!cat || p.category.slug === cat) && words.every((w) => hit(haystack(p), w)));
+    document.querySelectorAll('.cat').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.cat === cat)));
+    document.getElementById('results').innerHTML = list.length
+      ? `<div class="grid">${list.map(cardHTML).join('')}</div>`
+      : `<div class="empty panel"><h2>Nada encontrado</h2><p class="muted">Nenhum produto ${q ? `com “${esc(q)}”` : ''}${cat ? ` em ${esc(cats.find((c) => c.slug === cat)?.label)}` : ''}.</p><button class="btn ghost" id="clear">Limpar filtros</button></div>`;
+    // mantém o filtro no endereço (dá para compartilhar o link), sem recarregar a página
+    const qs = new URLSearchParams();
+    if (cat) qs.set('cat', cat);
+    if (q.trim()) qs.set('q', q.trim());
+    const hash = '#/' + (qs.toString() ? `?${qs}` : '');
+    if (location.hash !== hash) history.replaceState(null, '', hash);
+  }
+  draw();
+
+  const input = document.getElementById('q');
+  input.addEventListener('input', () => { q = input.value; draw(); });
+  app.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.cat !== undefined && b.classList.contains('cat')) { cat = b.dataset.cat; draw(); }
+    if (b.id === 'clear') { cat = ''; q = ''; input.value = ''; draw(); }
+  };
+  cleanup = () => { app.onclick = null; };
 }
 function cardHTML(p) {
   const promo = p.regularPrice && p.price < p.regularPrice;

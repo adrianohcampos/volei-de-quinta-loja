@@ -173,17 +173,52 @@ export async function maybeSync(env, waitUntil) {
 
 const effectivePrice = (v) => (v.promo_price && v.promo_price < v.price ? v.promo_price : v.price);
 
+// ---------- categorias automáticas (pelo tipo de produto da Vavi) ----------
+const slugify = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+// "Camiseta Dry Fit Poliéster" -> "Camisetas"; "Boné Dad Hat" -> "Bonés"; "Moletom" -> "Moletons"
+export function pluralPt(word) {
+  const w = String(word || '').trim();
+  if (!w) return w;
+  const lower = w.toLowerCase();
+  if (/[aeiouáéíóúâêôãõ]$/.test(lower)) return w + 's';
+  if (/m$/.test(lower)) return w.slice(0, -1) + 'ns';
+  if (/[aeou]l$/.test(lower)) return w.slice(0, -1) + 'is';
+  if (/[rz]$/.test(lower)) return w + 'es';
+  if (/s$/.test(lower)) return w;
+  return w + 's';
+}
+
+export function categoryOf(productName, fallbackName) {
+  const first = String(productName || fallbackName || 'Produtos').trim().split(/\s+/)[0] || 'Produtos';
+  const label = pluralPt(first.charAt(0).toUpperCase() + first.slice(1).toLowerCase());
+  return { slug: slugify(label), label };
+}
+
 export async function listProducts(env) {
   const { results } = await env.DB.prepare(
-    `SELECT p.id, p.name, p.product_name, p.cover_url, p.photos, p.min_price, p.regular_min
+    `SELECT p.id, p.name, p.product_name, p.cover_url, p.photos, p.min_price, p.regular_min, p.attributes
      FROM products p WHERE p.active = 1 AND p.detail_synced_at > 0
        AND EXISTS (SELECT 1 FROM variations v WHERE v.product_id = p.id AND v.active = 1)
      ORDER BY p.list_order ASC`
   ).all();
+  // Cores de cada produto (para a busca achar "azul", "preta"...)
+  const vars = await env.DB.prepare('SELECT product_id, vals, raw FROM variations WHERE active = 1').all();
+  const colors = {};
+  const attrsOf = Object.fromEntries((results || []).map((p) => [p.id, parseJSON(p.attributes, [])]));
+  for (const v of vars.results || []) {
+    const attrs = attrsOf[v.product_id];
+    if (!attrs) continue;
+    const idx = attrs.findIndex((a) => /^(cor|cores|color|colour)$/i.test(String(a).trim()));
+    const color = parseJSON(v.raw, {})?.color || (idx >= 0 ? parseJSON(v.vals, [])[idx] : null);
+    if (color) (colors[v.product_id] ||= new Set()).add(String(color));
+  }
   return (results || []).map((p) => ({
     id: p.id,
     name: p.name,
     productName: p.product_name,
+    category: categoryOf(p.product_name, p.name),
+    colors: [...(colors[p.id] || [])],
     cover: p.cover_url || parseJSON(p.photos, [])[0] || null,
     price: p.min_price,
     regularPrice: p.regular_min,
