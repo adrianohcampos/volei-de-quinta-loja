@@ -86,7 +86,7 @@ async function viewCatalog() {
 function cardHTML(p) {
   const promo = p.regularPrice && p.price < p.regularPrice;
   return `<a class="card" href="#/p/${esc(p.id)}">
-    <div class="img">${p.cover ? `<img src="${esc(p.cover)}" alt="${esc(p.name)}" loading="lazy">` : ''}</div>
+    <div class="img">${p.cover ? `<img src="${esc(p.cover)}" alt="${esc(p.name)}" loading="lazy">` : '<img class="placeholder" src="/assets/emblema.webp" alt="">'}</div>
     <div class="body"><h3>${esc(p.name)}</h3>
       <span class="from">a partir de</span><br><span class="price">${brl(p.price)}${promo ? `<s>${brl(p.regularPrice)}</s>` : ''}</span>
     </div></a>`;
@@ -116,7 +116,7 @@ async function viewProduct(id) {
       <p><a href="#/" class="muted">← Voltar para a loja</a></p>
       <div class="product">
         <div class="gallery">
-          <div class="main">${p.photos[photo] ? `<img src="${esc(p.photos[photo])}" alt="${esc(p.name)}">` : ''}</div>
+          <div class="main">${p.photos[photo] ? `<img src="${esc(p.photos[photo])}" alt="${esc(p.name)}">` : '<img class="placeholder" src="/assets/emblema.webp" alt="">'}</div>
           ${p.photos.length > 1 ? `<div class="thumbs">${p.photos.map((u, i) => `<button data-photo="${i}" aria-current="${i === photo}"><img src="${esc(u)}" alt="Foto ${i + 1}" loading="lazy"></button>`).join('')}</div>` : ''}
         </div>
         <div>

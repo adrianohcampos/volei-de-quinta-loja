@@ -83,6 +83,9 @@ main { flex: 1; width: 100%; max-width: 1120px; margin: 0 auto; padding: 24px cl
 .card:hover { transform: translateY(-3px); border-color: var(--gold); box-shadow: var(--shadow); }
 .card .img { aspect-ratio: 1; background: #fff; display: grid; place-items: center; }
 .card .img img { width: 100%; height: 100%; object-fit: cover; }
+.card .img, .gallery .main { position: relative; }
+img.placeholder { object-fit: contain !important; padding: 18%; opacity: .35; background: var(--navy-900); }
+.card .img:has(.placeholder), .gallery .main:has(.placeholder) { background: var(--navy-900); }
 .card .body { padding: 12px 14px 16px; }
 .card h3 { font-size: 1.05rem; margin: 0 0 6px; }
 .price { font-weight: 800; color: var(--gold); font-size: 1.1rem; }

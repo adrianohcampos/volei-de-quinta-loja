@@ -10,11 +10,31 @@ const DETAILS_PER_RUN = 35;
 
 const str = (x) => (x && typeof x === 'object' ? x.value ?? x.name ?? x.label ?? x.title ?? '' : x ?? '');
 
+// Extrai a URL de uma foto, aceitando texto ou objeto em vários formatos
+const isUrl = (v) => typeof v === 'string' && /^(https?:)?\/\//i.test(v.trim());
+export function photoUrl(p) {
+  if (!p) return null;
+  if (typeof p === 'string') return isUrl(p) ? p.trim() : null;
+  if (typeof p !== 'object') return null;
+  for (const k of ['url', 'photoUrl', 'imageUrl', 'src', 'href', 'link', 'fileUrl', 'publicUrl', 'originalUrl', 'largeUrl', 'mediumUrl', 'thumbnailUrl', 'path']) {
+    if (isUrl(p[k])) return p[k].trim();
+  }
+  for (const v of Object.values(p)) if (isUrl(v)) return v.trim(); // qualquer campo com URL
+  for (const v of Object.values(p)) if (v && typeof v === 'object') { const u = photoUrl(v); if (u) return u; }
+  return null;
+}
+
+function findPhotos(d) {
+  const list = d.photos ?? d.images ?? d.pictures ?? d.photoUrls ?? d.imageUrls ?? d.mockups ?? [];
+  const arr = (Array.isArray(list) ? list : [list]).map(photoUrl).filter(Boolean);
+  const cover = photoUrl(d.coverPhotoUrl ?? d.coverUrl ?? d.cover ?? d.coverPhoto ?? null);
+  if (cover && !arr.includes(cover)) arr.unshift(cover);
+  return [...new Set(arr)];
+}
+
 function normalizeDetail(d) {
   const attributes = (d.attributes || []).map((a) => String(typeof a === 'string' ? a : a?.name ?? a?.label ?? a?.title ?? a?.attribute ?? ''));
-  const photos = (d.photos || [])
-    .map((p) => (typeof p === 'string' ? p : p?.url ?? p?.photoUrl ?? p?.imageUrl ?? p?.src ?? null))
-    .filter(Boolean);
+  const photos = findPhotos(d);
   const variations = (d.variations || [])
     .map((v, i) => {
       const price = num(v.price, 0);
@@ -41,6 +61,7 @@ function normalizeDetail(d) {
 export async function syncDesignDetail(env, id) {
   const now = nowSec();
   const d = await getDesign(env, id);
+  if (d) await setSetting(env, 'last_design_raw', JSON.stringify(d).slice(0, 6000));
   const n = d ? normalizeDetail(d) : null;
   if (!n || !n.variations.length) {
     await env.DB.batch([
@@ -53,7 +74,7 @@ export async function syncDesignDetail(env, id) {
   const stmts = [
     env.DB.prepare(
       `UPDATE products SET description_html = ?, attributes = ?, photos = ?, min_price = ?, regular_min = ?, detail_synced_at = ?,
-       cover_url = COALESCE(cover_url, ?) WHERE id = ?`
+       cover_url = COALESCE(?, cover_url) WHERE id = ?`
     ).bind(
       n.descriptionHtml,
       JSON.stringify(n.attributes),
@@ -90,6 +111,7 @@ export async function runSync(env, { detailsLimit = DETAILS_PER_RUN } = {}) {
     do {
       const data = await listCatalogPage(env, page);
       const items = data.items || [];
+      if (page === 1) await setSetting(env, 'last_catalog_raw', JSON.stringify({ ...data, items: items.slice(0, 2) }).slice(0, 4000));
       totalPages = Number(data.totalPages || 1);
       if (Number(data.currentPage || page) !== page) break; // página além do fim volta para a 1
       const stmts = items.map((it) =>
@@ -97,7 +119,7 @@ export async function runSync(env, { detailsLimit = DETAILS_PER_RUN } = {}) {
           `INSERT INTO products (id, code, name, product_name, cover_url, active, list_order, seen_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
            ON CONFLICT(id) DO UPDATE SET code = excluded.code, name = excluded.name, product_name = excluded.product_name,
            cover_url = COALESCE(excluded.cover_url, products.cover_url), active = 1, list_order = excluded.list_order, seen_at = excluded.seen_at`
-        ).bind(String(it.id), it.code ?? null, it.name ?? 'Produto', it.productName ?? null, it.coverPhotoUrl ?? null, order++, startedAt)
+        ).bind(String(it.id), it.code ?? null, it.name ?? 'Produto', it.productName ?? null, photoUrl(it.coverPhotoUrl ?? it.coverUrl ?? it.cover ?? it.photos?.[0] ?? null), order++, startedAt)
       );
       if (stmts.length) await env.DB.batch(stmts);
       stats.listed += items.length;

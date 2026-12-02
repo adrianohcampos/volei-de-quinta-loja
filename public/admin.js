@@ -69,6 +69,10 @@ async function render(flash = '') {
         <pre>${esc(JSON.stringify(st.lastSyncStats, null, 1) || '—')}</pre>
         <p class="muted" style="font-size:.8rem;margin:0">Resposta bruta da última cotação de frete da Vavi:</p>
         <pre>${esc(st.lastSimulateRaw || '—')}</pre>
+        <p class="muted" style="font-size:.8rem;margin:0">Resposta bruta da Vavi: lista do catálogo (2 primeiros itens)</p>
+        <pre>${esc(st.lastCatalogRaw || '—')}</pre>
+        <p class="muted" style="font-size:.8rem;margin:0">Resposta bruta da Vavi: detalhe do último produto sincronizado</p>
+        <pre>${esc(st.lastDesignRaw || '—')}</pre>
       </div>
     </div>
     <div class="panel" style="margin-top:18px">

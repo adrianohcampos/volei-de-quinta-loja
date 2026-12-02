@@ -125,6 +125,8 @@ async function admin(path, request, env, url) {
       lastSyncStats: parseJSON(await getSetting(env, 'last_sync_stats'), null),
       webhookConfigured: !!(await getSetting(env, 'vavi_webhook_secret')),
       lastSimulateRaw: await getSetting(env, 'last_simulate_raw'),
+      lastCatalogRaw: await getSetting(env, 'last_catalog_raw'),
+      lastDesignRaw: await getSetting(env, 'last_design_raw'),
       mpWebhookUrl: `${env.PUBLIC_URL || url.origin}/api/webhooks/mercadopago?k=${await webhookKey(env)}`,
     });
   }
