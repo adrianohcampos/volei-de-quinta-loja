@@ -314,7 +314,9 @@ async function viewCart() {
   }
   let ship = store.get('vq_ship', null); // {quoteId, cep, options, index, subtotal}
   if (ship && Math.abs(ship.subtotal - r.subtotal) > 0.009) ship = null;
-  let cep = digits(ship?.cep || store.get('vq_cep', '')); // CEP informado: fica guardado mesmo se o frete for recalculado
+  // CEP: o do frete atual, o guardado neste navegador ou, para cliente logado em
+  // aparelho novo, o do endereço usado mais recentemente na conta.
+  let cep = digits(ship?.cep || store.get('vq_cep', '') || me?.addresses?.[0]?.cep || '');
   let pending = false;   // quantidade mudou e o frete vai ser recalculado
   let quoting = false;
   let timer = null;
@@ -345,7 +347,7 @@ async function viewCart() {
             <div class="field" style="flex:1;margin:0"><label for="cep">CEP de entrega</label><input id="cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" value="${esc(typed ?? fmtCep(cep))}" required></div>
             <button class="btn ghost" style="align-self:end">Calcular</button>
           </form>
-          ${!ship && !cep && me?.addresses?.length ? `<div class="row" style="margin-top:8px;gap:6px">${[...new Map(me.addresses.map((a) => [a.cep, a])).values()].slice(0, 3).map((a) =>
+          ${me?.addresses?.some((a) => a.cep !== cep) ? `<div class="row" style="margin-top:8px;gap:6px">${[...new Map(me.addresses.filter((a) => a.cep !== cep).map((a) => [a.cep, a])).values()].slice(0, 3).map((a) =>
             `<button type="button" class="chip" data-cep="${esc(a.cep)}">📍 ${esc(fmtCep(a.cep))} · ${esc(a.street.split(' ').slice(0, 3).join(' '))}</button>`).join('')}</div>` : ''}
           ${msg}
           ${pending || quoting ? '<p class="muted" style="margin:12px 0 0"><span class="pulse"></span>Recalculando frete…</p>' : shipOptionsHTML(ship)}
