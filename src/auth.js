@@ -42,7 +42,12 @@ export async function requestCode(env, rawEmail) {
     .bind(email, await codeHash(env, email, code), now + CODE_TTL, now, windowStart, sends + 1)
     .run();
   const r = await sendLoginCode(env, email, code);
-  if (!r.ok) throw new HttpError(502, 'Não conseguimos enviar o e-mail agora. Tente de novo em alguns minutos.');
+  if (!r.ok) {
+    // libera um novo pedido de código logo em seguida
+    await env.DB.prepare('UPDATE login_codes SET last_sent_at = 0, sends = MAX(sends - 1, 0) WHERE email = ?').bind(email).run();
+    if (r.skipped) throw new HttpError(503, 'Limite diário de e-mails da loja atingido. Tente de novo amanhã ou compre sem login.');
+    throw new HttpError(502, 'Não conseguimos enviar o e-mail agora. Tente de novo em alguns minutos.');
+  }
   return { sent: true, email };
 }
 

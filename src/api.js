@@ -355,6 +355,17 @@ export async function onRequest(context) {
       return json({ error: e.message }, e.status);
     }
     console.error(e);
-    return json({ error: 'Erro interno. Tente novamente.' }, 500);
+    // Banco sem as tabelas/colunas de uma atualização: diz qual migração rodar
+    const msg = String(e?.message || e);
+    if (/no such (table|column)/i.test(msg)) {
+      const m = /customers|addresses|login_codes|sessions|notified/i.test(msg) ? '0003_contas' : /payment_method|customer_reported_at/i.test(msg) ? '0002_pix_direto' : null;
+      return json({
+        error: m
+          ? `O banco de dados da loja precisa ser atualizado: rode uma vez no Console do D1 o arquivo migrations/${m}.console.sql.`
+          : 'O banco de dados da loja está incompleto: rode o schema.console.sql no Console do D1.',
+        detail: msg.slice(0, 200),
+      }, 500);
+    }
+    return json({ error: 'Erro interno. Tente novamente.', detail: msg.slice(0, 200) }, 500);
   }
 }

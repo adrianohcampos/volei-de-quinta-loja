@@ -22,23 +22,32 @@ async function bumpDailyCount(env, limit) {
 export async function sendEmail(env, { to, subject, html, text, kind = 'login' }) {
   if (!emailEnabled(env)) return { skipped: 'RESEND_API_KEY não configurada' };
   if (!(await bumpDailyCount(env, kind === 'login' ? DAILY_LIMIT : NOTIFY_LIMIT))) return { skipped: 'limite diário de e-mails' };
-  const res = await fetch(`${(env.EMAIL_API_BASE || 'https://api.resend.com').replace(/\/$/, '')}/emails`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      from: env.EMAIL_FROM || 'Vôlei de Quinta <onboarding@resend.dev>',
-      to: [to],
-      subject,
-      html,
-      text,
-      ...(env.EMAIL_REPLY_TO ? { reply_to: env.EMAIL_REPLY_TO } : {}),
-    }),
-  });
+  let res;
+  try {
+    res = await fetch(`${(env.EMAIL_API_BASE || 'https://api.resend.com').replace(/\/$/, '')}/emails`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${String(env.RESEND_API_KEY).trim()}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        from: env.EMAIL_FROM || 'Vôlei de Quinta <onboarding@resend.dev>',
+        to: [to],
+        subject,
+        html,
+        text,
+        ...(env.EMAIL_REPLY_TO ? { reply_to: env.EMAIL_REPLY_TO } : {}),
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (e) {
+    await setSetting(env, 'last_email_error', `${new Date().toISOString()} · falha de conexão com o Resend: ${e.message}`);
+    return { error: 'conexão' };
+  }
   if (!res.ok) {
     const body = await res.text();
     console.error('resend', res.status, body.slice(0, 300));
-    await setSetting(env, 'last_email_error', `HTTP ${res.status}: ${body.slice(0, 300)}`);
-    return { error: res.status };
+    let reason = body.slice(0, 300);
+    try { reason = JSON.parse(body).message || reason; } catch {}
+    await setSetting(env, 'last_email_error', `${new Date().toISOString()} · HTTP ${res.status}: ${reason}`);
+    return { error: res.status, reason };
   }
   return { ok: true };
 }
