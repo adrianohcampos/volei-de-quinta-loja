@@ -133,7 +133,7 @@ async function router() {
       app.innerHTML = '<div class="loading">Carregando…</div>';
       window.scrollTo(0, 0);
       try { await fn(...m.slice(1), params); } catch (e) { app.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
-      app.focus({ preventScroll: true });
+      if (!app.contains(document.activeElement) || document.activeElement === app) app.focus({ preventScroll: true }); // não rouba o foco de um campo da página
       return;
     }
   }
