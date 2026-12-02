@@ -5,7 +5,7 @@ import { maybeSync, runSync, listProducts, getProduct, priceItems } from './cata
 import {
   quoteShipping, createCheckout, refreshPayment, expireIfNeeded, publicOrder,
   handleMercadoPagoWebhook, handleVaviEvent, sendOrderToVavi,
-  paymentMode, reportPaid, markPaidManually, cancelManually,
+  paymentMode, reportPaid, markPaidManually, cancelManually, simulateFreight,
 } from './orders.js';
 import { pixConfig } from './pix.js';
 import {
@@ -135,6 +135,22 @@ async function admin(path, request, env, url) {
       lastCatalogRaw: await getSetting(env, 'last_catalog_raw'),
       lastDesignRaw: await getSetting(env, 'last_design_raw'),
       mpWebhookUrl: `${env.PUBLIC_URL || url.origin}/api/webhooks/mercadopago?k=${await webhookKey(env)}`,
+    });
+  }
+  if (path === '/admin/test-shipping' && m === 'POST') {
+    const b = await readJson(request);
+    const cep = String(b.cep || '').replace(/\D/g, '');
+    if (cep.length !== 8) throw new HttpError(400, 'CEP inválido.');
+    const v = await env.DB.prepare('SELECT price, promo_price FROM variations WHERE active = 1 LIMIT 1').first();
+    const subtotal = v ? (v.promo_price && v.promo_price < v.price ? v.promo_price : v.price) : 50;
+    const r = await simulateFreight(env, cep, subtotal, 1);
+    return json({
+      enviado: r.request,
+      httpStatus: r.status,
+      opcoesNaLoja: r.options,
+      retiradaFiltrada: r.allOptions.filter((o) => !r.options.some((x) => x.name === o.name)),
+      respostaBruta: r.raw,
+      resultado: r.options.length ? 'ok' : 'NENHUMA opção reconhecida: a loja usaria a Entrega padrão',
     });
   }
   if (path === '/admin/sync' && m === 'POST') return json(await runSync(env, { detailsLimit: 40 }));

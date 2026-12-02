@@ -11,43 +11,106 @@ import {
 } from './util.js';
 
 // ------------------------------------------------------------------ Frete
-function findOptionsArray(d) {
-  if (Array.isArray(d)) return d;
-  if (!d || typeof d !== 'object') return [];
-  for (const k of ['options', 'data', 'items', 'result', 'results', 'quotes', 'services', 'shippingOptions', 'freights', 'value']) {
-    if (Array.isArray(d[k])) return d[k];
-    if (d[k] && typeof d[k] === 'object') {
-      const inner = findOptionsArray(d[k]);
-      if (inner.length) return inner;
-    }
-  }
-  for (const v of Object.values(d)) if (Array.isArray(v) && v.length && typeof v[0] === 'object') return v;
-  return [];
-}
+// A doc da Vavi não descreve a resposta do /Simulate, então a leitura procura
+// as opções de frete em qualquer formato razoável (lista, lista aninhada ou
+// objeto com uma chave por serviço) e reconhece nomes de campos comuns.
+const PRICE_KEYS = ['price', 'value', 'amount', 'cost', 'freightAmount', 'freightValue', 'freight', 'shippingPrice', 'shippingCost',
+  'finalPrice', 'totalPrice', 'total', 'customPrice', 'custom_price', 'valor', 'valorFrete', 'vlrFrete', 'preco', 'preço', 'priceWithDiscount', 'discountedPrice'];
+const DAYS_KEYS = ['deliveryTime', 'deliveryDays', 'days', 'deadline', 'deadlineDays', 'estimatedDays', 'businessDays', 'delivery_time',
+  'custom_delivery_time', 'prazo', 'prazoEntrega', 'prazoDias', 'diasUteis', 'maxDays', 'deliveryDeadline'];
+const NAME_KEYS = ['serviceName', 'service', 'name', 'modality', 'modalidade', 'servico', 'serviço', 'description', 'descricao', 'title', 'type'];
+const CARRIER_KEYS = ['carrierName', 'carrier', 'company', 'companyName', 'logisticsCompany', 'logisticCompany', 'transportadora', 'shippingCompany'];
 
+const pick = (o, keys) => { for (const k of keys) if (o[k] !== undefined && o[k] !== null && o[k] !== '') return o[k]; return undefined; };
+const asText = (v) => (v && typeof v === 'object' ? v.name ?? v.description ?? v.title ?? '' : v ?? '');
 function firstNumber(...vals) {
   for (const v of vals) {
+    if (v && typeof v === 'object') continue;
     const n = num(v, NaN);
     if (Number.isFinite(n)) return n;
   }
   return NaN;
 }
+function priceOf(o) {
+  let p = firstNumber(...PRICE_KEYS.map((k) => o[k]));
+  if (!Number.isFinite(p)) for (const k of ['price', 'value', 'freight', 'cost']) if (o[k] && typeof o[k] === 'object') { p = firstNumber(o[k].value, o[k].amount, o[k].total); if (Number.isFinite(p)) break; }
+  return p;
+}
+function daysOf(o) {
+  const toNum = (v) => (typeof v === 'string' ? (v.match(/\d+/) || [])[0] : v); // "5 dias úteis" -> 5
+  let d = firstNumber(...DAYS_KEYS.map((k) => toNum(o[k])));
+  const range = o.delivery_range || o.deliveryRange || o.deliveryTimeRange;
+  if (!Number.isFinite(d) && range && typeof range === 'object') d = firstNumber(range.max, range.min);
+  return Number.isFinite(d) ? d : null;
+}
+const looksLikeOption = (o) => o && typeof o === 'object' && !Array.isArray(o) && Number.isFinite(priceOf(o));
+
+// Busca em largura a primeira lista (ou mapa) de opções com preço
+function findOptions(d) {
+  const queue = [{ v: d, depth: 0 }];
+  while (queue.length) {
+    const { v, depth } = queue.shift();
+    if (!v || typeof v !== 'object' || depth > 5) continue;
+    if (Array.isArray(v)) {
+      const opts = v.filter(looksLikeOption);
+      if (opts.length) return opts;
+      v.forEach((x) => queue.push({ v: x, depth: depth + 1 }));
+      continue;
+    }
+    // objeto com uma chave por serviço: { "PAC": { price: 20 }, "SEDEX": { price: 35 } }
+    const entries = Object.entries(v).filter(([, x]) => looksLikeOption(x));
+    if (entries.length >= 1 && entries.length === Object.values(v).filter((x) => x && typeof x === 'object').length && !looksLikeOption(v)) {
+      return entries.map(([k, x]) => ({ name: k, ...x }));
+    }
+    Object.values(v).forEach((x) => queue.push({ v: x, depth: depth + 1 }));
+  }
+  // a própria resposta é uma única opção
+  return looksLikeOption(d) ? [d] : [];
+}
 
 export function parseShippingOptions(data, allowPickup) {
-  return findOptionsArray(data)
-    .filter((o) => o && typeof o === 'object' && !o.error && !o.errorMessage)
+  return findOptions(data)
+    .filter((o) => !o.error && !o.errorMessage && o.available !== false && o.isAvailable !== false)
     .map((o) => {
-      const carrier = o.carrierName ?? o.carrier?.name ?? o.carrier ?? o.company?.name ?? '';
-      const service = o.serviceName ?? o.name ?? o.service ?? o.description ?? o.title ?? '';
-      const name = clean([typeof carrier === 'string' ? carrier : '', service].filter(Boolean).join(' · ') || 'Entrega', 80);
-      const price = firstNumber(o.price, o.value, o.amount, o.cost, o.freightAmount, o.finalPrice, o.totalPrice, o.customPrice, o.valor, o.preco);
-      const days = firstNumber(o.deliveryTime, o.days, o.deadline, o.deliveryDays, o.estimatedDays, o.delivery_time, o.prazo, o.custom_delivery_time);
-      return { name, price: round2(price), days: Number.isFinite(days) ? days : null };
+      const carrier = clean(asText(pick(o, CARRIER_KEYS)), 40);
+      const service = clean(asText(pick(o, NAME_KEYS)), 60);
+      const name = clean([carrier, service].filter(Boolean).filter((x, i, arr) => arr.indexOf(x) === i).join(' · ') || 'Entrega', 80);
+      return { name, price: round2(priceOf(o)), days: daysOf(o) };
     })
     .filter((o) => Number.isFinite(o.price) && o.price >= 0)
-    .filter((o) => allowPickup || !/retirada|retirar|pickup/i.test(o.name))
+    .filter((o) => allowPickup || !/retirada|retirar|pickup|f[aá]brica/i.test(o.name))
     .sort((a, b) => a.price - b.price)
     .slice(0, 6);
+}
+
+// Chama o /Simulate da Vavi e lê as opções. Guarda a resposta bruta para o painel.
+export async function simulateFreight(env, cepDigits, subtotal, qty) {
+  const perItemKg = num(env.ITEM_WEIGHT_KG, 0.25);
+  const request = {
+    zipCode: formatCep(cepDigits),
+    amount: subtotal,
+    weight: round2(qty * perItemKg),
+    height: Math.min(400, 40 + qty * 20),
+    width: 300,
+    length: 400,
+  };
+  let status = null;
+  let raw = '';
+  let options = [];
+  let allOptions = [];
+  try {
+    const r = await simulateShipping(env, request);
+    status = r.status;
+    raw = (r.text || '').slice(0, 4000);
+    if (r.ok) {
+      allOptions = parseShippingOptions(r.data, true);
+      options = parseShippingOptions(r.data, env.ALLOW_FACTORY_PICKUP === 'true');
+    }
+  } catch (e) {
+    raw = `erro: ${e.message}`;
+  }
+  await setSetting(env, 'last_simulate_raw', `HTTP ${status ?? '-'} · ${new Date().toISOString()}\n${raw}`);
+  return { request, status, raw, options, allOptions };
 }
 
 export async function quoteShipping(env, { cep, items }) {
@@ -56,24 +119,7 @@ export async function quoteShipping(env, { cep, items }) {
   const priced = await priceItems(env, items);
   if (!priced.lines.length) throw new HttpError(400, 'Carrinho vazio ou produtos indisponíveis.');
 
-  const perItemKg = num(env.ITEM_WEIGHT_KG, 0.25);
-  let options = [];
-  let raw = null;
-  try {
-    const r = await simulateShipping(env, {
-      zipCode: formatCep(digits),
-      amount: priced.subtotal,
-      weight: round2(priced.qty * perItemKg),
-      height: Math.min(400, 40 + priced.qty * 20),
-      width: 300,
-      length: 400,
-    });
-    raw = r.text?.slice(0, 4000);
-    if (r.ok) options = parseShippingOptions(r.data, env.ALLOW_FACTORY_PICKUP === 'true');
-  } catch (e) {
-    raw = `erro: ${e.message}`;
-  }
-  await setSetting(env, 'last_simulate_raw', raw ?? '');
+  let { options } = await simulateFreight(env, digits, priced.subtotal, priced.qty);
   if (!options.length) {
     options = [{ name: 'Entrega padrão', price: num(env.SHIPPING_FALLBACK_PRICE, 25), days: null }];
   }

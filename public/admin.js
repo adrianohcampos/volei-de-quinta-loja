@@ -69,6 +69,11 @@ async function render(flash = '') {
         <p class="muted" style="font-size:.8rem;margin:0">Resultado da última sincronização:</p>
         <pre>${esc(JSON.stringify(st.lastSyncStats, null, 1) || '—')}</pre>
         ${st.lastEmailError ? `<p class="muted" style="font-size:.8rem;margin:0">Último erro de envio de e-mail:</p><pre>${esc(st.lastEmailError)}</pre>` : ''}
+        <form id="test-ship" class="row" style="margin:0 0 10px;flex-wrap:nowrap">
+          <div class="field" style="flex:1;margin:0"><label for="ts-cep">Testar cotação de frete (CEP)</label><input id="ts-cep" inputmode="numeric" placeholder="01310-100"></div>
+          <button class="btn sm" style="align-self:end">Testar</button>
+        </form>
+        <pre id="ts-out" hidden></pre>
         <p class="muted" style="font-size:.8rem;margin:0">Resposta bruta da última cotação de frete da Vavi:</p>
         <pre>${esc(st.lastSimulateRaw || '—')}</pre>
         <p class="muted" style="font-size:.8rem;margin:0">Resposta bruta da Vavi: lista do catálogo (2 primeiros itens)</p>
@@ -102,6 +107,16 @@ async function render(flash = '') {
     </div>`;
 }
 
+root.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'test-ship') return;
+  e.preventDefault();
+  const out = document.getElementById('ts-out');
+  out.hidden = false; out.textContent = 'Consultando a Vavi…';
+  try {
+    const res = await fetch('/api/admin/test-shipping', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ cep: document.getElementById('ts-cep').value }) });
+    out.textContent = JSON.stringify(await res.json(), null, 2);
+  } catch (err) { out.textContent = err.message; }
+});
 root.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
