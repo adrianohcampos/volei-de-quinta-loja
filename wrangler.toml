@@ -6,7 +6,7 @@ compatibility_date = "2025-10-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "volei-de-quinta-db"
-database_id = "COLE_AQUI_O_DATABASE_ID"   # passo 2 do README
+database_id = "1363b23b-558d-4e82-9034-46a50423ca1a"   # passo 2 do README
 
 [vars]
 STORE_NAME = "Vôlei de Quinta"
