@@ -2,12 +2,12 @@
   "name": "volei-de-quinta-loja",
   "version": "1.0.0",
   "private": true,
-  "description": "Loja do Vôlei de Quinta integrada à VAVI Estampas, com Pix direto ou Mercado Pago, no Cloudflare Pages (grátis).",
+  "description": "Loja do Vôlei de Quinta integrada à VAVI Estampas, com Pix direto ou Mercado Pago, no Cloudflare Workers (grátis).",
   "scripts": {
-    "dev": "wrangler pages dev",
+    "dev": "wrangler dev",
     "db:local": "wrangler d1 execute volei-de-quinta-db --local --file=schema.sql",
     "db:remote": "wrangler d1 execute volei-de-quinta-db --remote --file=schema.sql",
-    "deploy": "wrangler pages deploy"
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "qrcode-generator": "^1.4.4"

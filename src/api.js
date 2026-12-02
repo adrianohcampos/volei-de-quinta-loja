@@ -1,17 +1,17 @@
-// Todas as rotas /api/* da loja (Cloudflare Pages Functions)
-import { json, HttpError, nowSec, safeEqual, hmacHex, parseJSON } from '../../src/util.js';
-import { getSetting, setSetting, getOrder } from '../../src/db.js';
-import { maybeSync, runSync, listProducts, getProduct, priceItems } from '../../src/catalog.js';
+// Todas as rotas /api/* da loja
+import { json, HttpError, nowSec, safeEqual, hmacHex, parseJSON } from './util.js';
+import { getSetting, setSetting, getOrder } from './db.js';
+import { maybeSync, runSync, listProducts, getProduct, priceItems } from './catalog.js';
 import {
   quoteShipping, createCheckout, refreshPayment, expireIfNeeded, publicOrder,
   handleMercadoPagoWebhook, handleVaviEvent, sendOrderToVavi,
   paymentMode, reportPaid, markPaidManually, cancelManually,
-} from '../../src/orders.js';
-import { pixConfig } from '../../src/pix.js';
-import { webhookKey } from '../../src/mercadopago.js';
+} from './orders.js';
+import { pixConfig } from './pix.js';
+import { webhookKey } from './mercadopago.js';
 import {
   getToken, getCustomerId, listWebhooks, createWebhook, regenerateWebhookSecret, pingWebhook,
-} from '../../src/vavi.js';
+} from './vavi.js';
 
 const readJson = async (request) => {
   try {

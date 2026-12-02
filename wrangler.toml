@@ -1,7 +1,22 @@
-# Configuração do projeto no Cloudflare Pages
+# Configuração do Worker na Cloudflare
 name = "volei-de-quinta-loja"
-pages_build_output_dir = "public"
+main = "src/worker.js"
 compatibility_date = "2025-10-01"
+# Não apaga variáveis criadas pelo painel a cada deploy
+keep_vars = true
+
+# Site (HTML, CSS, imagens) servido da pasta public/; só /api/* passa pelo código
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# Atualiza o catálogo da Vavi de hora em hora (minuto 7)
+[triggers]
+crons = ["7 * * * *"]
+
+[observability]
+enabled = true
 
 [[d1_databases]]
 binding = "DB"
@@ -37,7 +52,7 @@ ITEM_WEIGHT_KG = "0.25"
 ALLOW_FACTORY_PICKUP = "false"
 
 # Segredos: NÃO coloque aqui. Cadastre no painel da Cloudflare
-# (Workers & Pages > volei-de-quinta-loja > Settings > Variables and Secrets), tipo "Secret":
+# (Workers & Pages > volei-de-quinta-loja > Settings > Variables and Secrets), tipo "Secret".
 #   VAVI_CLIENT_ID, VAVI_CLIENT_SECRET, ADMIN_KEY
 #   PIX_KEY, PIX_MERCHANT_NAME, PIX_MERCHANT_CITY   (modo pix_direto)
 #   CONTACT_WHATSAPP                                (opcional)

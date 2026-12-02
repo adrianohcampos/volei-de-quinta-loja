@@ -1,6 +1,6 @@
 # Loja Vôlei de Quinta
 
-Loja de camisetas do grupo, integrada à **VAVI Estampas** e com pagamento por **Pix**. Roda de graça no **Cloudflare Pages** (`https://volei-de-quinta-loja.pages.dev`).
+Loja de camisetas do grupo, integrada à **VAVI Estampas** e com pagamento por **Pix**. Roda de graça como **Worker da Cloudflare**, no endereço `https://volei-de-quinta-loja.SEU-SUBDOMINIO.workers.dev`.
 
 ## Duas formas de receber o Pix
 
@@ -23,7 +23,7 @@ Você escolhe uma no `wrangler.toml` (`PAYMENT_MODE`) e pode trocar quando quise
 
 | Etapa | Como funciona |
 |---|---|
-| **Catálogo** | Busca na Vavi os designs, as variações (cor/tamanho), os preços, as promoções e as fotos. Atualiza a cada 60 min. Design desativado ou sem preço sai da loja. |
+| **Catálogo** | Busca na Vavi os designs, as variações (cor/tamanho), os preços, as promoções e as fotos. Atualiza sozinho de hora em hora. Design desativado ou sem preço sai da loja. |
 | **Frete** | Cota pela Vavi a partir do CEP do cliente. |
 | **Pix** | Gera o QR Code e o Pix Copia e Cola do pedido. |
 | **Pedido na Vavi** | Com o pagamento confirmado, envia o pedido para a Vavi com o SKU de cada variação. |
@@ -71,28 +71,26 @@ O ID não é segredo, então pode ficar no repositório. Se preferir, mande o ID
 
 O console aceita só uma linha e sem comentários, por isso existe o `schema.console.sql`: é o mesmo `schema.sql` compactado. Colar o `schema.sql` comum dá o erro "No SQL statements detected".
 
-### 4. Criar o projeto Pages ligado ao GitHub
+### 4. Criar o Worker ligado ao GitHub
 
-1. **Workers & Pages → Create application → aba Pages → Import an existing Git repository** (ou *Connect to Git*).
-   ⚠️ Cuidado: a tela inicial do *Create application* cria um **Worker**, não um projeto Pages. Se aparecer um campo **Deploy command** (`npx wrangler deploy`), você está no lugar errado: volte e escolha a aba **Pages**.
+1. **Workers & Pages → Create application → Import a repository** (ou *Connect GitHub*).
 2. Autorize o GitHub, se pedir, e escolha o repositório **volei-de-quinta-loja**.
 3. Preencha:
 
    | Campo | Valor |
    |---|---|
-   | Project name | `volei-de-quinta-loja` (vira o endereço `volei-de-quinta-loja.pages.dev`) |
-   | Production branch | `main` |
-   | Framework preset | `None` |
+   | Project name | `volei-de-quinta-loja` (precisa ser igual ao `name` do `wrangler.toml`) |
    | Build command | `npm install` |
-   | Build output directory | `public` |
+   | Deploy command | `npx wrangler deploy` |
+   | Root directory | `/` |
+   | Production branch | `main` (em *Settings → Build*) |
 
-4. Clique em **Save and Deploy**. A Cloudflare lê o `wrangler.toml` e já liga o banco D1 sozinha.
-
-Se o nome `volei-de-quinta-loja` já estiver ocupado na Cloudflare, use outro. O endereço muda junto.
+4. Clique em **Deploy**. A Cloudflare lê o `wrangler.toml` e já liga o banco D1, o site da pasta `public/` e a atualização do catálogo de hora em hora.
+5. O endereço da loja aparece na página do Worker (*Domains & Routes*): algo como `https://volei-de-quinta-loja.SEU-SUBDOMINIO.workers.dev`.
 
 ### 5. Cadastrar os segredos
 
-No projeto: **Settings → Variables and Secrets → Add**. Escolha o tipo **Secret** e o ambiente **Production** para cada item:
+No Worker: **Settings → Variables and Secrets → Add**. Escolha o tipo **Secret** para cada item:
 
 | Nome | Valor |
 |---|---|
@@ -116,11 +114,11 @@ Formato da chave Pix:
 | Telefone | **Com +55**: `+5511999998888` (sem o +55, a loja confunde com CPF) |
 | Chave aleatória | Exatamente como o banco mostra |
 
-**Importante:** segredos só valem a partir da próxima publicação. Depois de cadastrar todos, vá em **Deployments**, clique nos três pontos da publicação mais recente e em **Retry deployment**.
+Cada segredo salvo já vale na hora (a Cloudflare publica uma nova versão sozinha).
 
 ### 6. Ligar os avisos da Vavi (uma vez)
 
-1. Abra **https://volei-de-quinta-loja.pages.dev/admin.html** e entre com a `ADMIN_KEY`.
+1. Abra **o endereço da loja + `/admin`** (ex.: `https://volei-de-quinta-loja.SEU-SUBDOMINIO.workers.dev/admin`) e entre com a `ADMIN_KEY`.
 2. Confira:
    - "Vavi (login)" está **ok**;
    - "Forma de pagamento" mostra Pix direto;
@@ -170,9 +168,9 @@ Mude `PAYMENT_MODE` no `wrangler.toml` (pelo GitHub, ou peça ao Claude) e faça
 
 ## Atualizar a loja
 
-Todo commit na branch `main` publica uma nova versão automaticamente. Acompanhe em **Workers & Pages → volei-de-quinta-loja → Deployments**. Se algo der errado, clique nos três pontos de uma publicação anterior e em **Rollback**. Os dados do banco nunca mudam numa publicação.
+Todo commit na branch `main` publica uma nova versão automaticamente. Acompanhe em **Workers & Pages → volei-de-quinta-loja → Deployments** (ou na aba de builds). Se algo der errado, use **Rollback** para voltar a uma versão anterior. Os dados do banco nunca mudam numa publicação.
 
-Commits em outras branches geram uma **prévia** com endereço próprio (`nome-da-branch.volei-de-quinta-loja.pages.dev`). Atenção: a prévia usa o mesmo banco da loja de verdade.
+Commits em outras branches não publicam nada, a menos que você ative *non-production branch builds* nas configurações. Se ativar, lembre que a prévia usa o mesmo banco da loja de verdade.
 
 ## Mudanças no banco
 
@@ -186,7 +184,7 @@ Precisa de Node.js 18 ou mais novo.
 npm install
 cp .dev.vars.example .dev.vars   # preencha
 npx wrangler d1 execute volei-de-quinta-db --local --file=schema.sql
-npm run dev                      # http://localhost:8788
+npm run dev                      # http://localhost:8787
 ```
 
 ---
@@ -196,19 +194,19 @@ npm run dev                      # http://localhost:8788
 | Sintoma | Causa provável e solução |
 |---|---|
 | Loja mostra "Em breve" | Nenhum design com preço e variação ativa na Vavi, ou login falhou. Veja o painel: "Vavi (login)" e "Diagnóstico". |
-| "Pix direto não configurado" | Faltou algum dos segredos `PIX_KEY`, `PIX_MERCHANT_NAME` ou `PIX_MERCHANT_CITY`, ou você não republicou depois de cadastrar (passo 5, *Retry deployment*). |
+| "Pix direto não configurado" | Faltou algum dos segredos `PIX_KEY`, `PIX_MERCHANT_NAME` ou `PIX_MERCHANT_CITY`, ou o nome do segredo está diferente (passo 5). |
 | Banco diz "QR Code inválido" ou "chave não encontrada" | Chave Pix digitada errada. Telefone precisa de `+55`. Confira a chave no painel. |
-| "Falha ao autenticar na Vavi" | Client ID/Secret errados ou revogados. Gere de novo no portal, atualize os segredos e faça *Retry deployment*. |
+| "Falha ao autenticar na Vavi" | Client ID/Secret errados ou revogados. Gere de novo no portal e atualize os segredos. |
 | Erro "Banco D1 não vinculado" | O `database_id` do `wrangler.toml` não foi preenchido (passo 2) ou está errado. |
-| Publicação falhou em Deployments | Abra a publicação e veja o log. O erro mais comum é um `database_id` inválido no `wrangler.toml`. |
+| Publicação falhou | Abra o build e veja o log. Erros comuns: `database_id` inválido no `wrangler.toml`, ou o nome do Worker diferente do `name` do `wrangler.toml`. |
 | Frete sempre "Entrega padrão R$ 25" | A resposta da cotação da Vavi veio num formato não reconhecido. O painel mostra a resposta bruta em "Diagnóstico"; me mande esse texto que ajusto a leitura. |
 | "Não foi possível gerar o Pix" (Mercado Pago) | Falta chave Pix na conta do Mercado Pago, o token é de teste, ou o e-mail do comprador é o mesmo da conta vendedora. |
 | Status não muda após converter na Vavi | Webhook não configurado: refaça o passo 6. |
 
 ## Custos
 
-- **Cloudflare Pages + D1:** grátis (até 100 mil requisições por dia, sobra para um grupo).
-- **Endereço `.pages.dev`:** grátis.
+- **Cloudflare Workers + D1:** grátis (até 100 mil requisições por dia, sobra para um grupo).
+- **Endereço `.workers.dev`:** grátis.
 - **Pix direto:** sem taxa (pessoa física normalmente não paga para receber Pix; confira com o seu banco).
 - **Mercado Pago:** taxa por venda, sem mensalidade.
 - **Vavi:** o custo de produção é pago no portal da Vavi, conforme o seu acordo com eles.
@@ -217,8 +215,9 @@ npm run dev                      # http://localhost:8788
 
 ```
 public/                     site (vitrine, carrinho, checkout, pedido, painel)
-functions/api/[[path]].js   todas as rotas /api
 src/
+  worker.js                 entrada do Worker (site + /api + atualização de hora em hora)
+  api.js                    todas as rotas /api
   catalog.js                sincronização do catálogo Vavi
   orders.js                 frete, checkout, pagamento, envio à Vavi, webhooks
   pix.js                    Pix direto (código copia e cola + QR Code)
