@@ -559,7 +559,7 @@ async function viewCheckout() {
   }
 
   // Busca o endereço do CEP e trava os campos que o CEP define
-  async function lookupCep(cep, { keepTyped = false } = {}) {
+  async function lookupCep(cep, { keepTyped = false, focusNext = false } = {}) {
     lookedUp = cep;
     const msg = document.getElementById('cep-msg');
     let a = null;
@@ -582,7 +582,7 @@ async function viewCheckout() {
       else { if (el.classList.contains('locked') || !keepTyped) el.value = ''; el.readOnly = false; el.classList.remove('locked'); el.title = ''; }
     }
     const next = ['street', 'number'].map((id) => document.getElementById(id)).find((el) => !el.readOnly && !el.value);
-    if (next && document.activeElement?.id !== 'name') next.focus();
+    if (focusNext && next) next.focus(); // só quando o cliente trocou o CEP
     return true;
   }
 
@@ -604,11 +604,12 @@ async function viewCheckout() {
     if (cep.length !== 8) { cepOk = false; document.getElementById('cep-msg').innerHTML = '<span class="cep-err">Digite os 8 números do CEP.</span>'; drawSummary(); return; }
     if (cep === lookedUp && ship && digits(ship.cep) === cep) return;
     document.getElementById('ck-msg').innerHTML = '';
-    const found = await lookupCep(cep);
+    const found = await lookupCep(cep, { focusNext: true });
     if (found !== false && cep !== digits(ship?.cep)) await requote(cep);
   }
 
   render();
+  document.getElementById('name')?.focus(); // ao abrir a página, começa pelo nome
 
   app.onchange = async (e) => {
     if (e.target.name === 'ship') { ship.index = Number(e.target.value); store.set('vq_ship', ship); drawSummary(); }
