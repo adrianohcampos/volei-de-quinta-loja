@@ -60,5 +60,5 @@ export async function getPayment(env, paymentId) {
 
 // Chave secreta que vai na URL de notificação (derivada do ADMIN_KEY).
 export async function webhookKey(env) {
-  return (await hmacHex(env.ADMIN_KEY || 'sem-chave', 'mp-webhook')).slice(0, 32);
+  return (await hmacHex(String(env.ADMIN_KEY || 'sem-chave').trim(), 'mp-webhook')).slice(0, 32);
 }

@@ -23,8 +23,15 @@ const readJson = async (request) => {
 
 function requireAdmin(request, env) {
   const h = request.headers.get('authorization') || '';
-  const key = h.replace(/^Bearer\s+/i, '');
-  if (!env.ADMIN_KEY || env.ADMIN_KEY.length < 12 || !safeEqual(key, env.ADMIN_KEY)) throw new HttpError(401, 'Não autorizado.');
+  const key = h.replace(/^Bearer\s+/i, '').trim();
+  const configured = String(env.ADMIN_KEY || '').trim();
+  if (!configured) {
+    throw new HttpError(503, 'O segredo ADMIN_KEY não existe neste Worker. Cadastre em Settings > Variables and Secrets (nome exatamente ADMIN_KEY).');
+  }
+  if (configured.length < 12) {
+    throw new HttpError(503, `A ADMIN_KEY cadastrada tem ${configured.length} caracteres; por segurança, o mínimo é 12. Troque o segredo por uma senha maior.`);
+  }
+  if (!safeEqual(key, configured)) throw new HttpError(401, 'Chave inválida.');
 }
 
 // ------------------------------------------------------------------ Webhook da Vavi

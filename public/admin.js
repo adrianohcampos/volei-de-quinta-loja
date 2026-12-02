@@ -8,7 +8,7 @@ let key = sessionStorage.getItem('vq_admin') || '';
 async function api(path, method = 'GET') {
   const res = await fetch('/api/admin' + path, { method, headers: { authorization: `Bearer ${key}` } });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) { sessionStorage.removeItem('vq_admin'); key = ''; login('Chave inválida.'); throw new Error('401'); }
+  if (res.status === 401 || res.status === 503) { sessionStorage.removeItem('vq_admin'); key = ''; login(data.error || 'Chave inválida.'); throw new Error('401'); }
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
 }
