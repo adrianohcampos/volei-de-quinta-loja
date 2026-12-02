@@ -35,11 +35,12 @@ Você escolhe uma no `wrangler.toml` (`PAYMENT_MODE`) e pode trocar quando quise
 
 ---
 
-## Deploy, passo a passo (≈ 20 minutos)
+## Deploy pelo painel da Cloudflare (≈ 20 minutos, sem terminal)
+
+A loja é publicada direto deste repositório do GitHub: **cada commit na branch `main` vai para o ar sozinho**, em cerca de 1 minuto.
 
 ### 0. Antes de começar
 
-- **Node.js 18 ou mais novo** no computador ([nodejs.org](https://nodejs.org)).
 - Conta grátis na **Cloudflare** ([dash.cloudflare.com/sign-up](https://dash.cloudflare.com/sign-up)).
 - **Client ID** e **Client Secret** da Vavi (portal Vavi → *Integrações*).
 - **Pix direto:** sua chave Pix, o nome do titular e a cidade.
@@ -50,26 +51,58 @@ Você escolhe uma no `wrangler.toml` (`PAYMENT_MODE`) e pode trocar quando quise
     3. Vá em *Credenciais de produção* e copie o token (começa com `APP_USR-`).
   - Uma chave Pix cadastrada na conta do Mercado Pago.
 
-### 1. Baixar o projeto e instalar
+### 1. Criar o banco de dados (D1)
 
-Descompacte o zip e, no terminal, dentro da pasta:
+1. No painel da Cloudflare: **Storage & Databases → D1 SQL Database → Create**.
+2. Nome: `volei-de-quinta-db` → **Create**.
+3. Na página do banco, copie o **Database ID** (algo como `a1b2c3d4-...`).
 
-```bash
-npm install
-npx wrangler login        # abre o navegador para autorizar sua conta Cloudflare
-```
+### 2. Colocar o ID do banco no `wrangler.toml`
 
-### 2. Escolher a forma de pagamento
+No GitHub, abra o `wrangler.toml`, clique no lápis (*Edit*) e troque `COLE_AQUI_O_DATABASE_ID` pelo ID copiado. Clique em **Commit changes**.
 
-Abra o `wrangler.toml` e preencha:
+O ID não é segredo, então pode ficar no repositório. Se preferir, mande o ID para o Claude, que ele faz o commit.
 
-```toml
-PAYMENT_MODE = "pix_direto"              # ou "mercadopago"
-PIX_KEY = "+5511999998888"               # sua chave Pix
-PIX_MERCHANT_NAME = "Joao da Silva"      # titular da conta (sem acento, até 25 letras)
-PIX_MERCHANT_CITY = "Sao Paulo"          # cidade do titular (sem acento, até 15 letras)
-CONTACT_WHATSAPP = "5511999998888"       # WhatsApp do organizador (recebe comprovantes e dúvidas)
-```
+### 3. Criar as tabelas
+
+1. Na página do banco `volei-de-quinta-db`, abra a aba **Console**.
+2. Copie todo o conteúdo do arquivo [`schema.sql`](schema.sql), cole no console e clique em **Execute**.
+3. Confira na aba **Tables**: devem aparecer `settings`, `products`, `variations`, `shipping_quotes`, `orders` e `webhook_events`.
+
+### 4. Criar o projeto Pages ligado ao GitHub
+
+1. **Workers & Pages → Create → Pages → Connect to Git.**
+2. Autorize o GitHub, se pedir, e escolha o repositório **volei-de-quinta-loja**.
+3. Preencha:
+
+   | Campo | Valor |
+   |---|---|
+   | Project name | `volei-de-quinta-loja` (vira o endereço `volei-de-quinta-loja.pages.dev`) |
+   | Production branch | `main` |
+   | Framework preset | `None` |
+   | Build command | `npm install` |
+   | Build output directory | `public` |
+
+4. Clique em **Save and Deploy**. A Cloudflare lê o `wrangler.toml` e já liga o banco D1 sozinha.
+
+Se o nome `volei-de-quinta-loja` já estiver ocupado na Cloudflare, use outro. O endereço muda junto.
+
+### 5. Cadastrar os segredos
+
+No projeto: **Settings → Variables and Secrets → Add**. Escolha o tipo **Secret** e o ambiente **Production** para cada item:
+
+| Nome | Valor |
+|---|---|
+| `VAVI_CLIENT_ID` | Client ID da Vavi |
+| `VAVI_CLIENT_SECRET` | Client Secret da Vavi |
+| `ADMIN_KEY` | Senha do painel: invente uma longa, com 12 caracteres ou mais |
+| `PIX_KEY` | Sua chave Pix (formato na tabela abaixo) |
+| `PIX_MERCHANT_NAME` | Nome do titular da conta (sem acento, até 25 letras) |
+| `PIX_MERCHANT_CITY` | Cidade do titular (sem acento, até 15 letras) |
+| `CONTACT_WHATSAPP` | WhatsApp do organizador, só números com DDI (ex.: `5511999998888`). Opcional. |
+| `MP_ACCESS_TOKEN` | Só no modo Mercado Pago |
+
+A chave Pix, o nome e o WhatsApp ficam como segredos (e não no `wrangler.toml`) porque o repositório é público.
 
 Formato da chave Pix:
 
@@ -80,58 +113,21 @@ Formato da chave Pix:
 | Telefone | **Com +55**: `+5511999998888` (sem o +55, a loja confunde com CPF) |
 | Chave aleatória | Exatamente como o banco mostra |
 
-### 3. Criar o projeto no Pages
+**Importante:** segredos só valem a partir da próxima publicação. Depois de cadastrar todos, vá em **Deployments**, clique nos três pontos da publicação mais recente e em **Retry deployment**.
 
-```bash
-npx wrangler pages project create volei-de-quinta-loja --production-branch main
-```
-
-O nome vira o endereço `volei-de-quinta-loja.pages.dev`. Se o nome já estiver ocupado, escolha outro e troque `name` no `wrangler.toml`.
-
-### 4. Criar o banco de dados (D1)
-
-```bash
-npx wrangler d1 create volei-de-quinta-db
-```
-
-Copie o `database_id` que aparecer e cole no `wrangler.toml`, no lugar de `COLE_AQUI_O_DATABASE_ID`. Depois crie as tabelas:
-
-```bash
-npm run db:remote
-```
-
-### 5. Cadastrar os segredos
-
-Rode um comando por vez e cole o valor quando ele pedir:
-
-```bash
-npx wrangler pages secret put VAVI_CLIENT_ID     --project-name volei-de-quinta-loja
-npx wrangler pages secret put VAVI_CLIENT_SECRET --project-name volei-de-quinta-loja
-npx wrangler pages secret put ADMIN_KEY          --project-name volei-de-quinta-loja
-# só no modo Mercado Pago:
-npx wrangler pages secret put MP_ACCESS_TOKEN    --project-name volei-de-quinta-loja
-```
-
-`ADMIN_KEY` é a senha do painel. Invente uma longa (mínimo 12 caracteres), por exemplo com `openssl rand -hex 16`.
-
-### 6. Publicar
-
-```bash
-npm run deploy
-```
-
-Pronto: a loja está em **https://volei-de-quinta-loja.pages.dev**.
-
-### 7. Ligar os avisos da Vavi (uma vez)
+### 6. Ligar os avisos da Vavi (uma vez)
 
 1. Abra **https://volei-de-quinta-loja.pages.dev/admin.html** e entre com a `ADMIN_KEY`.
-2. Confira se "Vavi (login)" está **ok** e se a forma de pagamento aparece certa (no Pix direto, confira a chave, o nome e a cidade).
+2. Confira:
+   - "Vavi (login)" está **ok**;
+   - "Forma de pagamento" mostra Pix direto;
+   - "Pix direto" mostra a sua chave, o nome e a cidade.
 3. Clique em **Sincronizar catálogo agora**. As camisetas aparecem na loja.
 4. Clique em **Configurar webhook Vavi** e depois em **Testar webhook**.
 
 No modo Mercado Pago, o aviso de pagamento não precisa de configuração: cada Pix gerado já informa o endereço de retorno.
 
-### 8. Na Vavi: deixar as camisetas prontas para a API
+### 7. Na Vavi: deixar as camisetas prontas para a API
 
 Para cada design que vai para a loja, no portal da Vavi:
 - **Preços:** defina o preço de venda (variação sem preço não aparece).
@@ -139,7 +135,7 @@ Para cada design que vai para a loja, no portal da Vavi:
 
 Ao mudar algo lá, a loja reflete em até 1 hora, ou na hora pelo botão **Sincronizar catálogo agora**.
 
-### 9. Teste de verdade
+### 8. Teste de verdade
 
 Faça uma compra com o seu próprio celular e pague o Pix. Confira:
 - o app do banco mostra **o seu nome** e **o valor certo**;
@@ -167,27 +163,26 @@ Se não quiser produzir esse pedido de teste, descarte o rascunho na Vavi.
 
 ## Trocar de forma de pagamento
 
-Mude `PAYMENT_MODE` no `wrangler.toml` e rode `npm run deploy`. Pedidos já criados continuam com a forma em que foram feitos.
+Mude `PAYMENT_MODE` no `wrangler.toml` (pelo GitHub, ou peça ao Claude) e faça o commit: a loja republica sozinha. No modo Mercado Pago, cadastre antes o segredo `MP_ACCESS_TOKEN`. Pedidos já criados continuam com a forma em que foram feitos.
 
-## Já tinha publicado a versão anterior?
+## Atualizar a loja
 
-Rode uma vez a atualização do banco e publique de novo:
+Todo commit na branch `main` publica uma nova versão automaticamente. Acompanhe em **Workers & Pages → volei-de-quinta-loja → Deployments**. Se algo der errado, clique nos três pontos de uma publicação anterior e em **Rollback**. Os dados do banco nunca mudam numa publicação.
 
-```bash
-npx wrangler d1 execute volei-de-quinta-db --remote --file=migrations/0002_pix_direto.sql
-npm install
-npm run deploy
-```
+Commits em outras branches geram uma **prévia** com endereço próprio (`nome-da-branch.volei-de-quinta-loja.pages.dev`). Atenção: a prévia usa o mesmo banco da loja de verdade.
 
-## Atualizar a loja depois
+## Mudanças no banco
 
-Edite os arquivos e rode `npm run deploy` de novo. Os dados do banco não mudam.
+Quando uma atualização trouxer um arquivo novo em `migrations/`, rode o conteúdo dele uma única vez no **Console** do banco D1, como no passo 3. Instalações novas não precisam: o `schema.sql` já está atualizado.
 
 ## Testar no seu computador (opcional)
 
+Precisa de Node.js 18 ou mais novo.
+
 ```bash
+npm install
 cp .dev.vars.example .dev.vars   # preencha
-npm run db:local
+npx wrangler d1 execute volei-de-quinta-db --local --file=schema.sql
 npm run dev                      # http://localhost:8788
 ```
 
@@ -198,12 +193,14 @@ npm run dev                      # http://localhost:8788
 | Sintoma | Causa provável e solução |
 |---|---|
 | Loja mostra "Em breve" | Nenhum design com preço e variação ativa na Vavi, ou login falhou. Veja o painel: "Vavi (login)" e "Diagnóstico". |
-| "Pix direto não configurado" | Faltou `PIX_KEY`, `PIX_MERCHANT_NAME` ou `PIX_MERCHANT_CITY` no `wrangler.toml` (depois, `npm run deploy`). |
+| "Pix direto não configurado" | Faltou algum dos segredos `PIX_KEY`, `PIX_MERCHANT_NAME` ou `PIX_MERCHANT_CITY`, ou você não republicou depois de cadastrar (passo 5, *Retry deployment*). |
 | Banco diz "QR Code inválido" ou "chave não encontrada" | Chave Pix digitada errada. Telefone precisa de `+55`. Confira a chave no painel. |
-| "Falha ao autenticar na Vavi" | Client ID/Secret errados ou revogados. Gere de novo no portal, rode o `secret put` outra vez e depois `npm run deploy`. |
+| "Falha ao autenticar na Vavi" | Client ID/Secret errados ou revogados. Gere de novo no portal, atualize os segredos e faça *Retry deployment*. |
+| Erro "Banco D1 não vinculado" | O `database_id` do `wrangler.toml` não foi preenchido (passo 2) ou está errado. |
+| Publicação falhou em Deployments | Abra a publicação e veja o log. O erro mais comum é um `database_id` inválido no `wrangler.toml`. |
 | Frete sempre "Entrega padrão R$ 25" | A resposta da cotação da Vavi veio num formato não reconhecido. O painel mostra a resposta bruta em "Diagnóstico"; me mande esse texto que ajusto a leitura. |
 | "Não foi possível gerar o Pix" (Mercado Pago) | Falta chave Pix na conta do Mercado Pago, o token é de teste, ou o e-mail do comprador é o mesmo da conta vendedora. |
-| Status não muda após converter na Vavi | Webhook não configurado: refaça o passo 7. |
+| Status não muda após converter na Vavi | Webhook não configurado: refaça o passo 6. |
 
 ## Custos
 
@@ -224,9 +221,9 @@ src/
   pix.js                    Pix direto (código copia e cola + QR Code)
   mercadopago.js            Pix do Mercado Pago
   vavi.js                   cliente da API Vavi
-schema.sql                  tabelas do banco (instalação nova)
-migrations/                 atualizações do banco (quem já tinha instalado)
-wrangler.toml               configuração
+schema.sql                  tabelas do banco (rodar no Console do D1)
+migrations/                 atualizações do banco (só para instalações antigas)
+wrangler.toml               configuração (sem segredos: o repositório é público)
 ```
 
 ### Segurança
