@@ -73,7 +73,8 @@ O console aceita só uma linha e sem comentários, por isso existe o `schema.con
 
 ### 4. Criar o projeto Pages ligado ao GitHub
 
-1. **Workers & Pages → Create → Pages → Connect to Git.**
+1. **Workers & Pages → Create application → aba Pages → Import an existing Git repository** (ou *Connect to Git*).
+   ⚠️ Cuidado: a tela inicial do *Create application* cria um **Worker**, não um projeto Pages. Se aparecer um campo **Deploy command** (`npx wrangler deploy`), você está no lugar errado: volte e escolha a aba **Pages**.
 2. Autorize o GitHub, se pedir, e escolha o repositório **volei-de-quinta-loja**.
 3. Preencha:
 
