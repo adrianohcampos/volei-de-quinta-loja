@@ -304,3 +304,27 @@ img.placeholder { object-fit: contain !important; padding: 18%; opacity: .35; ba
 .measure-table tbody tr + tr { border-top: 1px solid var(--navy-600); }
 .measure-table tbody tr.sel { background: rgba(244,180,26,.16); }
 @media (max-width: 640px) { .measure-grid { grid-template-columns: 1fr; } .measure-grid img { max-width: 280px; margin: 0 auto; } }
+
+/* Foto ampliável */
+.zoomable { all: unset; display: block; width: 100%; height: 100%; cursor: zoom-in; position: relative; }
+.zoomable:focus-visible { outline: 3px solid var(--gold); outline-offset: -3px; }
+.zoomable img { width: 100%; height: 100%; object-fit: contain; transition: transform .25s; }
+.zoomable:hover img { transform: scale(1.03); }
+.zoom-hint { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; background: rgba(7,15,38,.78);
+  color: #fff; font-size: .78rem; font-weight: 700; padding: 6px 10px; border-radius: 999px; pointer-events: none; }
+
+/* Visualizador em tela cheia */
+.lightbox { position: fixed; inset: 0; z-index: 70; background: rgba(3,8,22,.95); display: flex; flex-direction: column; animation: fade .15s; }
+.lb-stage { position: relative; flex: 1; display: grid; place-items: center; overflow: hidden; padding: 56px 12px 8px; }
+.lb-img { max-width: 100%; max-height: calc(100vh - 110px); object-fit: contain; background: #fff; border-radius: 10px; user-select: none;
+  touch-action: none; cursor: zoom-in; transition: transform .2s ease-out; will-change: transform; }
+.lightbox.zoomed .lb-img { cursor: zoom-out; transition: transform .2s ease-out, transform-origin .05s linear; }
+.lb-btn { position: absolute; z-index: 2; background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 999px; width: 46px; height: 46px;
+  font-size: 1.6rem; line-height: 1; cursor: pointer; display: grid; place-items: center; }
+.lb-btn:hover { background: var(--gold); color: var(--navy-900); }
+.lb-close { top: 10px; right: 12px; font-size: 1.2rem; }
+.lb-prev { left: 12px; top: 50%; transform: translateY(-50%); }
+.lb-next { right: 12px; top: 50%; transform: translateY(-50%); }
+.lightbox.zoomed .lb-prev, .lightbox.zoomed .lb-next { display: none; }
+.lb-bar { display: flex; justify-content: space-between; gap: 12px; color: var(--muted); font-size: .82rem; padding: 8px 16px 14px; }
+@media (max-width: 640px) { .lb-prev, .lb-next { width: 38px; height: 38px; } }

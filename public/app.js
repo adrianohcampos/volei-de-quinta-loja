@@ -170,6 +170,7 @@ function deliveryText(shipDays) {
 
 // Ícones pequenos (SVG embutido)
 const ICON = {
+  zoom: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M10 3a7 7 0 0 1 5.6 11.2l4.6 4.6-1.4 1.4-4.6-4.6A7 7 0 1 1 10 3Zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10Zm-1 2h2v2h2v2h-2v2H9v-2H7V9h2V7Z"/></svg>',
   ruler: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 15.5 15.5 3 21 8.5 8.5 21 3 15.5Zm4.2-.5 1.4 1.4 1-1-1.4-1.4-1 1Zm2.4-2.4 2.1 2.1 1-1-2.1-2.1-1 1Zm2.5-2.5 1.4 1.4 1-1-1.4-1.4-1 1Zm2.4-2.4 2.1 2.1 1-1-2.1-2.1-1 1Z"/></svg>',
   receipt: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5 2h14v20l-2.5-1.5L14 22l-2-1.5L10 22l-2.5-1.5L5 22V2Zm3 5v2h8V7H8Zm0 4v2h8v-2H8Zm0 4v2h5v-2H8Z"/></svg>',
   box: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 7 12 3l8 4v10l-8 4-8-4V7Zm8 2.2L17.5 6.6 12 4.2 6.5 6.6 12 9.2Z"/></svg>',
@@ -302,7 +303,9 @@ async function viewProduct(id) {
       <p><a href="#/" class="muted">← Voltar para a loja</a></p>
       <div class="product">
         <div class="gallery">
-          <div class="main">${p.photos[photo] ? `<img src="${esc(p.photos[photo])}" alt="${esc(p.name)}">` : '<img class="placeholder" src="/assets/emblema.webp" alt="">'}</div>
+          <div class="main">${p.photos[photo]
+            ? `<button class="zoomable" id="open-zoom" aria-label="Ampliar foto"><img src="${esc(p.photos[photo])}" alt="${esc(p.name)}"><span class="zoom-hint">${ICON.zoom} Ampliar</span></button>`
+            : '<img class="placeholder" src="/assets/emblema.webp" alt="">'}</div>
           ${p.photos.length > 1 ? `<div class="thumbs">${p.photos.map((u, i) => `<button data-photo="${i}" aria-current="${i === photo}"><img src="${esc(u)}" alt="Foto ${i + 1}" loading="lazy"></button>`).join('')}</div>` : ''}
         </div>
         <div>
@@ -329,6 +332,7 @@ async function viewProduct(id) {
     const b = e.target.closest('button');
     if (!b) return;
     if (b.dataset.photo) { photo = Number(b.dataset.photo); render(); }
+    else if (b.id === 'open-zoom') openLightbox(p.photos, photo, p.name, (i) => { photo = i; render(); });
     else if (b.dataset.attr) {
       const i = Number(b.dataset.attr);
       choice[i] = choice[i] === b.dataset.val ? null : b.dataset.val;
@@ -347,7 +351,129 @@ async function viewProduct(id) {
       setTimeout(() => (location.hash = '#/carrinho'), 400);
     }
   };
-  cleanup = () => { app.onclick = null; closeMeasures(); };
+  cleanup = () => { app.onclick = null; closeMeasures(); closeLightbox(); };
+}
+
+// ---------- fotos em tela cheia com zoom ----------
+// Computador: clique amplia no ponto clicado e o mouse percorre a foto.
+// Celular: toque amplia, arrastar move, pinça dá zoom, deslizar troca de foto.
+let lb = null;
+function closeLightbox() {
+  if (!lb) return;
+  lb.el.remove();
+  document.removeEventListener('keydown', lb.onKey);
+  document.body.style.overflow = '';
+  lb = null;
+}
+function openLightbox(photos, start, alt, onChange) {
+  closeLightbox();
+  const el = document.createElement('div');
+  el.className = 'lightbox';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', 'Foto ampliada');
+  el.innerHTML = `
+    <button class="lb-btn lb-close" aria-label="Fechar">✕</button>
+    ${photos.length > 1 ? '<button class="lb-btn lb-prev" aria-label="Foto anterior">‹</button><button class="lb-btn lb-next" aria-label="Próxima foto">›</button>' : ''}
+    <div class="lb-stage"><img class="lb-img" alt="${esc(alt)}" draggable="false"></div>
+    <div class="lb-bar"><span class="lb-count"></span><span class="lb-tip"></span></div>`;
+  document.body.appendChild(el);
+  document.body.style.overflow = 'hidden';
+  const img = el.querySelector('.lb-img');
+  const stage = el.querySelector('.lb-stage');
+  const touchDevice = matchMedia('(hover: none)').matches;
+  let i = start, s = 1, ox = 50, oy = 50;
+  const pointers = new Map();
+  let pinch = null, drag = null, moved = false;
+
+  const apply = () => {
+    img.style.transformOrigin = `${ox}% ${oy}%`;
+    img.style.transform = `scale(${s})`;
+    el.classList.toggle('zoomed', s > 1);
+    el.querySelector('.lb-tip').textContent = s > 1
+      ? (touchDevice ? 'Arraste para mover · toque para voltar' : 'Mova o mouse para percorrer · clique para voltar')
+      : (touchDevice ? 'Toque para ampliar · pinça para zoom' : 'Clique na foto para ampliar');
+  };
+  const show = (n) => {
+    i = (n + photos.length) % photos.length; s = 1; ox = oy = 50;
+    img.src = photos[i];
+    el.querySelector('.lb-count').textContent = photos.length > 1 ? `${i + 1} / ${photos.length}` : '';
+    onChange && onChange(i);
+    apply();
+  };
+  // posição (%) do ponto x,y dentro da foto, medida na caixa original (sem zoom)
+  const box = () => {
+    const sr = stage.getBoundingClientRect();
+    return { left: sr.left + img.offsetLeft, top: sr.top + img.offsetTop, w: img.offsetWidth || 1, h: img.offsetHeight || 1 };
+  };
+  const originAt = (x, y) => {
+    const r = box();
+    return [Math.min(100, Math.max(0, ((x - r.left) / r.w) * 100)), Math.min(100, Math.max(0, ((y - r.top) / r.h) * 100))];
+  };
+  const clamp = () => { ox = Math.min(100, Math.max(0, ox)); oy = Math.min(100, Math.max(0, oy)); };
+
+  img.addEventListener('pointerdown', (e) => {
+    img.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    moved = false;
+    if (pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s };
+      if (s === 1) [ox, oy] = originAt((a.x + b.x) / 2, (a.y + b.y) / 2);
+    } else drag = { x: e.clientX, y: e.clientY, ox, oy };
+  });
+  img.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse' && s > 1 && !pointers.size) { [ox, oy] = originAt(e.clientX, e.clientY); apply(); return; }
+    if (!pointers.has(e.pointerId)) return;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      s = Math.min(4, Math.max(1, pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+      moved = true; apply();
+    } else if (drag && e.pointerType !== 'mouse') {
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 8) moved = true;
+      if (s > 1) {
+        const r = box();
+        ox = drag.ox - (dx / (r.w * (s - 1))) * 100;
+        oy = drag.oy - (dy / (r.h * (s - 1))) * 100;
+        clamp(); apply();
+      }
+    }
+  });
+  const end = (e) => {
+    const wasDrag = drag;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (pointers.size) return;
+    drag = null;
+    if (!wasDrag) return;
+    const dx = e.clientX - wasDrag.x;
+    if (s === 1 && moved && photos.length > 1 && Math.abs(dx) > 50) return show(i + (dx < 0 ? 1 : -1)); // deslizar troca de foto
+    if (!moved) {
+      if (s > 1) { s = 1; ox = oy = 50; }
+      else { [ox, oy] = originAt(e.clientX, e.clientY); s = 2.5; }
+      apply();
+    }
+  };
+  img.addEventListener('pointerup', end);
+  img.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); pinch = null; drag = null; });
+  img.addEventListener('dblclick', (e) => e.preventDefault());
+
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('.lb-close') || e.target === el || e.target === stage) closeLightbox();
+    else if (e.target.closest('.lb-prev')) show(i - 1);
+    else if (e.target.closest('.lb-next')) show(i + 1);
+  });
+  const onKey = (e) => {
+    if (e.key === 'Escape') closeLightbox();
+    else if (e.key === 'ArrowLeft' && photos.length > 1) show(i - 1);
+    else if (e.key === 'ArrowRight' && photos.length > 1) show(i + 1);
+  };
+  document.addEventListener('keydown', onKey);
+  lb = { el, onKey };
+  show(start);
+  el.querySelector('.lb-close').focus();
 }
 
 // ---------- tabela de medidas (janela) ----------
