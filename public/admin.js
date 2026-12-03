@@ -36,8 +36,8 @@ const STATUS = {
 async function render(flash = '') {
   if (!key) return login();
   root.innerHTML = '<div class="loading">Carregando…</div>';
-  let st, orders;
-  try { [st, orders] = await Promise.all([api('/status'), api('/orders')]); } catch (e) { if (e.message !== '401') root.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
+  let st, orders, ms;
+  try { [st, orders, ms] = await Promise.all([api('/status'), api('/orders'), api('/measurements').catch(() => null)]); } catch (e) { if (e.message !== '401') root.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
   const todo = orders.filter((o) => ['enviado_vavi', 'erro_vavi', 'descartado_vavi', 'pago'].includes(o.rawStatus) || (o.rawStatus === 'aguardando_pagamento' && o.customerReportedAt));
   const direct = st.paymentMode === 'pix_direto';
   // Integrações obrigatórias com problema (marca a aba com "!")
@@ -121,6 +121,26 @@ async function render(flash = '') {
         <pre>${esc(st.lastDesignRaw || '—')}</pre>
       </div>
     </div>
+    <div class="panel" style="margin-top:18px">
+      <h3>Tabelas de medidas</h3>
+      <p class="muted" style="font-size:.85rem;margin-top:0">A loja busca as tabelas no guia de medidas da Vavi e mostra o botão <b>"Ver tabela de medidas"</b> nos produtos. Cada tipo de produto é ligado à tabela de nome parecido; se a ligação automática errar, escolha a tabela certa (ou cole o ID dela).</p>
+      ${ms ? `
+        ${ms.listError ? `<div class="msg err" style="font-size:.85rem">Não consegui ler a lista de tabelas da Vavi (${esc(ms.listError)}). Você ainda pode colar o ID de uma tabela.</div>` : ''}
+        ${ms.types.length ? ms.types.map((t, i) => `
+          <form class="measure-row" data-pn="${esc(t.productName)}">
+            <div class="mr-name"><b>${esc(t.productName)}</b><br><small class="muted">${t.current ? `mostrando: ${esc(t.current.name)}` : 'sem tabela'}</small></div>
+            <select name="choice" aria-label="Tabela para ${esc(t.productName)}">
+              <option value="auto" ${t.choice === 'auto' ? 'selected' : ''}>Automático${t.auto ? ` (${esc(t.auto.name)})` : ' (nenhuma encontrada)'}</option>
+              <option value="none" ${t.choice === 'none' ? 'selected' : ''}>Sem tabela</option>
+              ${ms.list.map((m) => `<option value="${esc(m.id)}" ${t.choice === m.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
+              ${t.choice !== 'auto' && t.choice !== 'none' && !ms.list.some((m) => m.id === t.choice) ? `<option value="${esc(t.choice)}" selected>ID ${esc(t.choice.slice(0, 8))}…</option>` : ''}
+            </select>
+            <input name="manual" placeholder="ou cole o ID da tabela" aria-label="ID da tabela">
+            <button class="btn sm">Salvar</button>
+          </form>`).join('') : '<p class="muted">Nenhum produto sincronizado ainda.</p>'}
+        <div class="row" style="margin-top:10px"><button class="btn sm ghost" data-act="measure-refresh">Atualizar tabelas agora</button></div>
+        ${ms.report ? `<pre style="margin-top:10px">${esc(JSON.stringify(ms.report, null, 1))}</pre>` : ''}` : '<p class="muted">Não foi possível carregar.</p>'}
+    </div>
     </section>`;
 }
 
@@ -132,6 +152,17 @@ root.addEventListener('click', (e) => {
   try { sessionStorage.setItem('vq_admin_tab', tab); } catch {}
   root.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   root.querySelectorAll('.tabpanel').forEach((p) => (p.hidden = p.dataset.panel !== tab));
+});
+root.addEventListener('submit', async (e) => {
+  const mf = e.target.closest('.measure-row');
+  if (!mf) return;
+  e.preventDefault();
+  const value = mf.manual.value.trim() || mf.choice.value;
+  try {
+    const res = await fetch('/api/admin/measurements', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ productName: mf.dataset.pn, value }) });
+    const r = await res.json();
+    render(`<div class="msg ${res.ok ? 'ok' : 'err'}">${esc(r.mensagem || r.error || 'Feito.')}</div>`);
+  } catch (err) { render(`<div class="msg err">${esc(err.message)}</div>`); }
 });
 root.addEventListener('submit', async (e) => {
   if (e.target.id !== 'test-ship') return;
@@ -156,6 +187,7 @@ root.addEventListener('click', async (e) => {
     if (act === 'test-whatsapp') r = await api('/test-whatsapp', 'POST');
     if (act === 'resend') r = await api(`/orders/${b.dataset.id}/resend`, 'POST');
     if (act === 'check') r = await api(`/orders/${b.dataset.id}/check-payment`, 'POST');
+    if (act === 'measure-refresh') r = await fetch('/api/admin/measurements', { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: '{}' }).then((x) => x.json()).then((x) => ({ mensagem: x.mensagem || x.error, produtos: x.report?.produtos }));
     if (act === 'check-vavi') r = await api(`/orders/${b.dataset.id}/check-vavi`, 'POST');
     if (act === 'mark-paid') {
       if (!confirm(`Confirma que o Pix de ${b.dataset.total} do pedido ${b.dataset.id} caiu na conta? O pedido será enviado para a Vavi.`)) return;

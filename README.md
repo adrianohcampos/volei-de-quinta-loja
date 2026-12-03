@@ -153,6 +153,18 @@ Para ativar:
 
 O CallMeBot grátis é só para uso pessoal, ou seja, mensagens para você mesmo, que é o caso aqui. Ele não envia mensagens para os clientes; para eles, os avisos vão por e-mail.
 
+### 5.3. Tabelas de medidas (automático)
+
+A página do produto mostra **"Ver tabela de medidas"** quando existe uma tabela para aquele tipo de produto. A loja busca as tabelas no **guia de medidas da Vavi** (o mesmo do site deles) uma vez por dia e liga cada tipo de produto à tabela de nome parecido. Por exemplo, "Camiseta Dry Fit Poliéster" é ligada à tabela "Camiseta Dry Fit".
+
+Para conferir ou corrigir, abra o painel na aba **Integrações e Diagnóstico → Tabelas de medidas**. Para cada tipo de produto dá para:
+- deixar **Automático**;
+- escolher outra tabela da lista;
+- marcar **Sem tabela**;
+- colar o ID de uma tabela (o código que aparece em `api/Measurements/<ID>` quando você abre a tabela no site da Vavi).
+
+⚠️ Essa consulta de medidas **não faz parte da documentação oficial** da API da Vavi; é a que o site deles usa. Por isso a loja guarda uma cópia de cada tabela: se a Vavi mudar algo, os produtos continuam mostrando a última versão salva, e o painel indica o erro.
+
 ### 6. Ligar os avisos da Vavi (uma vez)
 
 1. Abra **o endereço da loja + `/admin`** (ex.: `https://volei-de-quinta-loja.SEU-SUBDOMINIO.workers.dev/admin`) e entre com a `ADMIN_KEY`.
@@ -272,6 +284,7 @@ src/
   auth.js                   login por e-mail + código, sessão, perfil e endereços
   email.js                  envio pelo Resend: código de login e avisos do pedido
   whatsapp.js               avisos de pedido no WhatsApp do organizador (CallMeBot)
+  measurements.js           tabelas de medidas (guia de medidas da Vavi, com cópia no banco)
   mercadopago.js            Pix do Mercado Pago
   vavi.js                   cliente da API Vavi
 schema.sql                  tabelas do banco (versão comentada)

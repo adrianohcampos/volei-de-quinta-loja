@@ -170,6 +170,7 @@ function deliveryText(shipDays) {
 
 // Ícones pequenos (SVG embutido)
 const ICON = {
+  ruler: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 15.5 15.5 3 21 8.5 8.5 21 3 15.5Zm4.2-.5 1.4 1.4 1-1-1.4-1.4-1 1Zm2.4-2.4 2.1 2.1 1-1-2.1-2.1-1 1Zm2.5-2.5 1.4 1.4 1-1-1.4-1.4-1 1Zm2.4-2.4 2.1 2.1 1-1-2.1-2.1-1 1Z"/></svg>',
   receipt: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M5 2h14v20l-2.5-1.5L14 22l-2-1.5L10 22l-2.5-1.5L5 22V2Zm3 5v2h8V7H8Zm0 4v2h8v-2H8Zm0 4v2h5v-2H8Z"/></svg>',
   box: '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 7 12 3l8 4v10l-8 4-8-4V7Zm8 2.2L17.5 6.6 12 4.2 6.5 6.6 12 9.2Z"/></svg>',
   truck: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M2 5h12v9h1V8h4l3 4v5h-2a2.5 2.5 0 0 1-5 0H9a2.5 2.5 0 0 1-5 0H2V5Zm15 5v2h3.2L19 10h-2ZM6.5 16a1 1 0 1 0 0 2 1 1 0 0 0 0-2Zm11 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2Z"/></svg>',
@@ -284,6 +285,8 @@ async function viewProduct(id) {
   if (p.variations.length === 1) p.variations[0].values.forEach((v, i) => (choice[i] = v));
   let qty = 1;
   let photo = 0;
+  const found = attrs.findIndex((a) => /tamanho|size/i.test(a));
+  const sizeIdx = found >= 0 ? found : attrs.length - 1; // onde fica o link da tabela de medidas
 
   const valuesFor = (i) => [...new Set(p.variations.map((v) => v.values[i]))];
   const matches = (v, upto) => choice.every((c, j) => j === upto || c === null || v.values[j] === c);
@@ -311,6 +314,7 @@ async function viewProduct(id) {
                 const possible = p.variations.some((v) => v.values[i] === val && matches(v, i));
                 return `<button class="opt" data-attr="${i}" data-val="${esc(val)}" aria-pressed="${choice[i] === val}" ${possible ? '' : 'disabled'}>${esc(val)}</button>`;
               }).join('')}</div>
+              ${p.measurements && i === sizeIdx ? `<button type="button" class="measure-link" id="open-measures">${ICON.ruler} Ver tabela de medidas</button>` : ''}
             </div>`).join('')}
           <div class="attr"><label>Quantidade</label>
             <div class="qty"><button data-q="-1" aria-label="Menos">−</button><span>${qty}</span><button data-q="1" aria-label="Mais">+</button></div>
@@ -332,6 +336,7 @@ async function viewProduct(id) {
       choice.forEach((c, j) => { if (j !== i && c !== null && !p.variations.some((v) => v.values[j] === c && matches(v, j))) choice[j] = null; });
       render();
     } else if (b.dataset.q) { qty = Math.min(50, Math.max(1, qty + Number(b.dataset.q))); render(); }
+    else if (b.id === 'open-measures') openMeasures(p.measurements, choice[sizeIdx]);
     else if (b.id === 'add') {
       const sel = selected(); if (!sel) return;
       const line = cart.find((l) => l.sku === sel.sku);
@@ -342,7 +347,43 @@ async function viewProduct(id) {
       setTimeout(() => (location.hash = '#/carrinho'), 400);
     }
   };
-  cleanup = () => { app.onclick = null; };
+  cleanup = () => { app.onclick = null; closeMeasures(); };
+}
+
+// ---------- tabela de medidas (janela) ----------
+function closeMeasures() {
+  document.getElementById('measures-modal')?.remove();
+  document.removeEventListener('keydown', measuresKey);
+  document.body.style.overflow = '';
+}
+function measuresKey(e) { if (e.key === 'Escape') closeMeasures(); }
+function openMeasures(m, selectedSize) {
+  if (!m) return;
+  closeMeasures();
+  const wrap = document.createElement('div');
+  wrap.id = 'measures-modal';
+  wrap.className = 'modal-backdrop';
+  wrap.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="m-title">
+      <header><h2 id="m-title">${ICON.ruler} ${esc(m.name)}</h2><button class="modal-x" data-close aria-label="Fechar">✕</button></header>
+      <div class="modal-body">
+        ${m.description ? `<p>${esc(m.description)}</p>` : ''}
+        <p class="muted" style="font-size:.82rem">Medidas em <b>centímetros (cm)</b>, com a peça esticada sobre uma superfície plana.</p>
+        <div class="measure-grid ${m.imageUrl ? '' : 'no-img'}">
+          ${m.imageUrl ? `<img src="${esc(m.imageUrl)}" alt="Como as medidas são tiradas" loading="lazy">` : ''}
+          <div class="table-wrap"><table class="measure-table">
+            <thead><tr><th>Tamanho</th>${m.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+            <tbody>${m.rows.map((r) => `<tr class="${selectedSize && r.label === selectedSize ? 'sel' : ''}"><th>${esc(r.label)}</th>${r.values.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody>
+          </table></div>
+        </div>
+      </div>
+      <footer><button class="btn ghost" data-close>Fechar</button></footer>
+    </div>`;
+  wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.closest('[data-close]')) closeMeasures(); });
+  document.body.appendChild(wrap);
+  document.body.style.overflow = 'hidden';
+  document.addEventListener('keydown', measuresKey);
+  wrap.querySelector('.modal-x').focus();
 }
 
 // ---------- carrinho + frete ----------

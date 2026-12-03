@@ -3,6 +3,7 @@ import { acquireLock, releaseLock, getSetting, setSetting } from './db.js';
 import { listCatalogPage, getDesign } from './vavi.js';
 import { nowSec, num, sanitizeHtml, parseJSON } from './util.js';
 import { retryPendingVaviOrders } from './orders.js';
+import { refreshMeasurements, chartForProduct } from './measurements.js';
 
 // O plano grátis permite ~50 chamadas externas por requisição; por isso os
 // detalhes são buscados em lotes (os mais desatualizados primeiro).
@@ -151,6 +152,13 @@ export async function runSync(env, { detailsLimit = DETAILS_PER_RUN } = {}) {
 
     // Aproveita para reenviar à Vavi pedidos pagos que falharam
     stats.retried = await retryPendingVaviOrders(env, 3);
+    // Tabelas de medidas (uma vez por dia; não derruba a sincronização se falhar)
+    try {
+      const m = await refreshMeasurements(env);
+      if (!m.skipped) stats.medidas = m.report?.map((x) => `${x.produto}: ${x.tabela || x.como}`);
+    } catch (e) {
+      stats.errors.push(`medidas: ${e.message}`);
+    }
     await setSetting(env, 'last_sync', String(nowSec()));
     await setSetting(env, 'last_sync_stats', JSON.stringify(stats));
     return stats;
@@ -240,6 +248,7 @@ export async function getProduct(env, id) {
     name: p.name,
     productName: p.product_name,
     descriptionHtml: p.description_html || '',
+    measurements: await chartForProduct(env, p.product_name).catch(() => null),
     attributes: parseJSON(p.attributes, []),
     photos: photos.length ? photos : p.cover_url ? [p.cover_url] : [],
     variations: results.map((v) => ({

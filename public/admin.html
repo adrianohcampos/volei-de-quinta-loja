@@ -29,6 +29,9 @@
     .tab[aria-selected="true"] { color: var(--gold); border-bottom-color: var(--gold); }
     .badge { background: var(--gold); color: var(--navy-900); border-radius: 999px; font-size: .72rem; padding: 1px 8px; font-weight: 800; }
     .badge.warn { background: var(--err); color: #fff; }
+    .measure-row { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--navy-600); }
+    .measure-row select, .measure-row input { background: var(--navy-900); border: 1.5px solid var(--navy-600); color: var(--text); border-radius: 10px; padding: 8px 10px; width: 100%; font: inherit; font-size: .85rem; }
+    @media (max-width: 820px) { .measure-row { grid-template-columns: 1fr; } }
     tr.hl td:first-child { box-shadow: inset 4px 0 0 var(--gold); }
   </style>
 </head>

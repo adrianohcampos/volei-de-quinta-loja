@@ -14,6 +14,7 @@ import {
 } from './auth.js';
 import { emailEnabled } from './email.js';
 import { whatsappEnabled, sendWhatsapp } from './whatsapp.js';
+import { adminOverview, setMapEntry, refreshMeasurements } from './measurements.js';
 import { webhookKey } from './mercadopago.js';
 import {
   getToken, getCustomerId, listWebhooks, createWebhook, regenerateWebhookSecret, pingWebhook,
@@ -169,6 +170,13 @@ async function admin(path, request, env, url) {
     const r = await sendWhatsapp(env, `✅ *Teste da loja Vôlei de Quinta*\nOs avisos de pedido vão chegar aqui. ${new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}`);
     if (!r.ok) throw new HttpError(502, `CallMeBot recusou: ${r.body || r.error}`);
     return json({ ok: true });
+  }
+  if (path === '/admin/measurements' && m === 'GET') return json(await adminOverview(env));
+  if (path === '/admin/measurements' && m === 'POST') {
+    const b = await readJson(request);
+    if (b.productName) await setMapEntry(env, String(b.productName), String(b.value || 'auto').trim());
+    const r = await refreshMeasurements(env, { force: true });
+    return json({ mensagem: r.listOk ? `Tabelas atualizadas (${r.tables} disponíveis na Vavi).` : 'Não consegui ler a lista de tabelas da Vavi; usei o que estava salvo.', ...(await adminOverview(env)) });
   }
   if (path === '/admin/sync' && m === 'POST') return json(await runSync(env, { detailsLimit: 40 }));
   if (path === '/admin/setup-webhook' && m === 'POST') return json(await setupVaviWebhook(env, url.origin));
