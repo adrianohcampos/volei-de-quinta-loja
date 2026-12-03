@@ -22,6 +22,13 @@
     .scroll { overflow-x: auto; }
     .btn.sm { padding: 6px 10px; font-size: .72rem; box-shadow: none; }
     tr.hl td { background: rgba(244,180,26,.14); }
+    .tabs { display: flex; gap: 6px; border-bottom: 2px solid var(--navy-600); margin: 4px 0 18px; overflow-x: auto; }
+    .tab { background: none; border: 0; color: var(--muted); font-weight: 700; font-size: .95rem; padding: 10px 16px; cursor: pointer;
+      border-bottom: 3px solid transparent; margin-bottom: -2px; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+    .tab:hover { color: var(--text); }
+    .tab[aria-selected="true"] { color: var(--gold); border-bottom-color: var(--gold); }
+    .badge { background: var(--gold); color: var(--navy-900); border-radius: 999px; font-size: .72rem; padding: 1px 8px; font-weight: 800; }
+    .badge.warn { background: var(--err); color: #fff; }
     tr.hl td:first-child { box-shadow: inset 4px 0 0 var(--gold); }
   </style>
 </head>

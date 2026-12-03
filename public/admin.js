@@ -4,6 +4,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const brl = (n) => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const dt = (s) => (s ? new Date(s * 1000).toLocaleString('pt-BR') : '—');
 let key = sessionStorage.getItem('vq_admin') || '';
+let tab = (() => { try { return sessionStorage.getItem('vq_admin_tab') || 'pedidos'; } catch { return 'pedidos'; } })();
 
 async function api(path, method = 'GET') {
   const res = await fetch('/api/admin' + path, { method, headers: { authorization: `Bearer ${key}` } });
@@ -39,14 +40,48 @@ async function render(flash = '') {
   try { [st, orders] = await Promise.all([api('/status'), api('/orders')]); } catch (e) { if (e.message !== '401') root.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
   const todo = orders.filter((o) => ['enviado_vavi', 'erro_vavi', 'descartado_vavi', 'pago'].includes(o.rawStatus) || (o.rawStatus === 'aguardando_pagamento' && o.customerReportedAt));
   const direct = st.paymentMode === 'pix_direto';
+  // Integrações obrigatórias com problema (marca a aba com "!")
+  const problems = st.vavi !== 'ok' || !st.webhookConfigured || (direct ? String(st.pixDireto).startsWith('FALTANDO') : st.mercadoPago !== 'configurado');
+  if (/^#VQ/.test(location.hash)) tab = 'pedidos'; // link do WhatsApp abre direto nos pedidos
   root.innerHTML = `
     ${flash}
+    <nav class="tabs" role="tablist">
+      <button class="tab" role="tab" data-tab="pedidos" aria-selected="${tab === 'pedidos'}">Pedidos${todo.length ? ` <span class="badge">${todo.length}</span>` : ''}</button>
+      <button class="tab" role="tab" data-tab="integracoes" aria-selected="${tab === 'integracoes'}">Integrações e Diagnóstico${problems ? ' <span class="badge warn" title="Há integrações pendentes">!</span>' : ''}</button>
+    </nav>
+    <section class="tabpanel" data-panel="pedidos" ${tab === 'pedidos' ? '' : 'hidden'}>
     <div class="kpis">
       <div class="panel kpi">Produtos à venda<b>${st.counts.products}</b></div>
       <div class="panel kpi">Variações<b>${st.counts.variations}</b></div>
       <div class="panel kpi">Pedidos<b>${st.counts.orders}</b></div>
       <div class="panel kpi">Precisam de você<b>${todo.length}</b></div>
     </div>
+    <div class="panel">
+      <h3>Pedidos</h3>
+      ${direct ? `<p class="muted" style="font-size:.85rem"><b>Pix direto:</b> confira no extrato do banco um Pix com o <b>valor exato</b> do pedido (os centavos identificam cada um) e clique em <b>Marcar como pago</b>. O pedido segue sozinho para a Vavi.</p>` : ''}
+      <p class="muted" style="font-size:.85rem">Pedidos com <span class="tag gold">CONVERTER NO PORTAL</span> já foram pagos e estão como rascunho no portal da Vavi. Entre no portal, confira o frete e converta em pedido de produção.</p>
+      <div class="scroll"><table>
+        <thead><tr><th>Pedido</th><th>Data</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Status</th><th></th></tr></thead>
+        <tbody>${orders.map((o) => {
+          const [label, cls] = STATUS[o.rawStatus] || [o.rawStatus, ''];
+          return `<tr id="row-${esc(o.id)}" class="${location.hash === '#' + o.id ? 'hl' : ''}">
+            <td><a href="/#/pedido/${esc(o.id)}?t=${esc(o.accessToken)}" target="_blank">${esc(o.id)}</a>${o.nsu ? `<br><small class="muted">${esc(o.nsu)}</small>` : ''}</td>
+            <td>${dt(o.createdAt)}</td>
+            <td>${esc(o.buyer.name)}<br><small class="muted">${esc(o.buyer.phone)} · ${esc(o.buyer.city)}/${esc(o.buyer.state)}</small></td>
+            <td>${o.items.map((l) => `${l.qty}× ${esc(l.name)}`).join('<br>')}</td>
+            <td>${brl(o.total)}<br><small class="muted">frete ${brl(o.shipping.amount)}</small></td>
+            <td><span class="tag ${cls}">${esc(label)}</span>${o.rawStatus === 'aguardando_pagamento' && o.customerReportedAt ? `<br><span class="tag gold" style="margin-top:4px">Cliente avisou que pagou · ${dt(o.customerReportedAt)}</span>` : ''}<br><small class="muted">${o.paymentMethod === 'pix_direto' ? 'Pix direto' : 'Mercado Pago'}</small>${o.vaviStatus ? `<br><small class="muted">Vavi: ${esc(o.vaviStatus)}</small>` : ''}${o.tracking ? `<br><small>${esc(o.tracking.code)}</small>` : ''}${o.vaviError ? `<br><small style="color:var(--err)">${esc(o.vaviError)}</small>` : ''}</td>
+            <td>${['pago', 'erro_vavi', 'enviado_vavi'].includes(o.rawStatus) ? `<button class="btn sm" data-act="resend" data-id="${esc(o.id)}">Reenviar à Vavi</button>` : ''}
+                ${['pago', 'erro_vavi', 'enviado_vavi', 'descartado_vavi'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="check-vavi" data-id="${esc(o.id)}" style="margin-top:4px">Verificar na Vavi</button>` : ''}
+                ${o.paymentMethod === 'pix_direto' && ['aguardando_pagamento', 'expirado', 'cancelado'].includes(o.rawStatus) ? `<button class="btn sm" data-act="mark-paid" data-id="${esc(o.id)}" data-total="${esc(brl(o.total))}">Marcar como pago</button>` : ''}
+                ${o.paymentMethod !== 'pix_direto' && ['aguardando_pagamento', 'expirado'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="check" data-id="${esc(o.id)}">Checar Pix</button>` : ''}
+                ${['aguardando_pagamento', 'expirado'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="cancel" data-id="${esc(o.id)}" style="margin-top:4px">Cancelar</button>` : ''}</td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="7" class="muted">Nenhum pedido ainda.</td></tr>'}</tbody>
+      </table></div>
+    </div>
+    </section>
+    <section class="tabpanel" data-panel="integracoes" ${tab === 'integracoes' ? '' : 'hidden'}>
     <div class="two">
       <div class="panel">
         <h3>Integrações</h3>
@@ -86,32 +121,18 @@ async function render(flash = '') {
         <pre>${esc(st.lastDesignRaw || '—')}</pre>
       </div>
     </div>
-    <div class="panel" style="margin-top:18px">
-      <h3>Pedidos</h3>
-      ${direct ? `<p class="muted" style="font-size:.85rem"><b>Pix direto:</b> confira no extrato do banco um Pix com o <b>valor exato</b> do pedido (os centavos identificam cada um) e clique em <b>Marcar como pago</b>. O pedido segue sozinho para a Vavi.</p>` : ''}
-      <p class="muted" style="font-size:.85rem">Pedidos com <span class="tag gold">CONVERTER NO PORTAL</span> já foram pagos e estão como rascunho no portal da Vavi. Entre no portal, confira o frete e converta em pedido de produção.</p>
-      <div class="scroll"><table>
-        <thead><tr><th>Pedido</th><th>Data</th><th>Cliente</th><th>Itens</th><th>Total</th><th>Status</th><th></th></tr></thead>
-        <tbody>${orders.map((o) => {
-          const [label, cls] = STATUS[o.rawStatus] || [o.rawStatus, ''];
-          return `<tr id="row-${esc(o.id)}" class="${location.hash === '#' + o.id ? 'hl' : ''}">
-            <td><a href="/#/pedido/${esc(o.id)}?t=${esc(o.accessToken)}" target="_blank">${esc(o.id)}</a>${o.nsu ? `<br><small class="muted">${esc(o.nsu)}</small>` : ''}</td>
-            <td>${dt(o.createdAt)}</td>
-            <td>${esc(o.buyer.name)}<br><small class="muted">${esc(o.buyer.phone)} · ${esc(o.buyer.city)}/${esc(o.buyer.state)}</small></td>
-            <td>${o.items.map((l) => `${l.qty}× ${esc(l.name)}`).join('<br>')}</td>
-            <td>${brl(o.total)}<br><small class="muted">frete ${brl(o.shipping.amount)}</small></td>
-            <td><span class="tag ${cls}">${esc(label)}</span>${o.rawStatus === 'aguardando_pagamento' && o.customerReportedAt ? `<br><span class="tag gold" style="margin-top:4px">Cliente avisou que pagou · ${dt(o.customerReportedAt)}</span>` : ''}<br><small class="muted">${o.paymentMethod === 'pix_direto' ? 'Pix direto' : 'Mercado Pago'}</small>${o.vaviStatus ? `<br><small class="muted">Vavi: ${esc(o.vaviStatus)}</small>` : ''}${o.tracking ? `<br><small>${esc(o.tracking.code)}</small>` : ''}${o.vaviError ? `<br><small style="color:var(--err)">${esc(o.vaviError)}</small>` : ''}</td>
-            <td>${['pago', 'erro_vavi', 'enviado_vavi'].includes(o.rawStatus) ? `<button class="btn sm" data-act="resend" data-id="${esc(o.id)}">Reenviar à Vavi</button>` : ''}
-                ${['pago', 'erro_vavi', 'enviado_vavi', 'descartado_vavi'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="check-vavi" data-id="${esc(o.id)}" style="margin-top:4px">Verificar na Vavi</button>` : ''}
-                ${o.paymentMethod === 'pix_direto' && ['aguardando_pagamento', 'expirado', 'cancelado'].includes(o.rawStatus) ? `<button class="btn sm" data-act="mark-paid" data-id="${esc(o.id)}" data-total="${esc(brl(o.total))}">Marcar como pago</button>` : ''}
-                ${o.paymentMethod !== 'pix_direto' && ['aguardando_pagamento', 'expirado'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="check" data-id="${esc(o.id)}">Checar Pix</button>` : ''}
-                ${['aguardando_pagamento', 'expirado'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="cancel" data-id="${esc(o.id)}" style="margin-top:4px">Cancelar</button>` : ''}</td>
-          </tr>`;
-        }).join('') || '<tr><td colspan="7" class="muted">Nenhum pedido ainda.</td></tr>'}</tbody>
-      </table></div>
-    </div>`;
+    </section>`;
 }
 
+// Troca de aba sem recarregar os dados
+root.addEventListener('click', (e) => {
+  const t = e.target.closest('.tab');
+  if (!t) return;
+  tab = t.dataset.tab;
+  try { sessionStorage.setItem('vq_admin_tab', tab); } catch {}
+  root.querySelectorAll('.tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  root.querySelectorAll('.tabpanel').forEach((p) => (p.hidden = p.dataset.panel !== tab));
+});
 root.addEventListener('submit', async (e) => {
   if (e.target.id !== 'test-ship') return;
   e.preventDefault();
