@@ -126,11 +126,11 @@ Cada segredo salvo já vale na hora (a Cloudflare publica uma nova versão sozin
 O plano grátis do Resend envia até 100 e-mails por dia (3.000 por mês). A loja reserva parte desse limite para os códigos de login, para que os avisos de pedido nunca bloqueiem quem quer entrar.
 
 1. Crie uma conta em [resend.com](https://resend.com).
-2. **Domains → Add Domain** → `acampos.com.br`. O Resend mostra alguns registros DNS (MX, TXT/SPF e DKIM).
+2. **Domains → Add Domain** → `mail.acampos.com.br` (o Resend recomenda um subdomínio só para envio). O Resend mostra alguns registros DNS (MX, TXT/SPF e DKIM).
 3. Se o DNS do domínio estiver na Cloudflare: **Websites → acampos.com.br → DNS → Records** e adicione exatamente os registros mostrados. Em poucos minutos o Resend marca o domínio como **Verified**.
 4. **API Keys → Create API Key** (permissão *Sending access*). Copie a chave (começa com `re_`).
 5. No Worker, cadastre o segredo **`RESEND_API_KEY`** com essa chave.
-6. O remetente está no `wrangler.toml` como `EMAIL_FROM = "Vôlei de Quinta <loja@acampos.com.br>"`. Pode trocar o `loja@` por qualquer endereço do domínio verificado.
+6. O remetente está no `wrangler.toml` como `EMAIL_FROM = "Vôlei de Quinta <loja@mail.acampos.com.br>"`. O domínio depois do `@` precisa ser **exatamente** o verificado no Resend; o `loja@` pode ser trocado por qualquer nome.
 
 Para conferir, abra o painel e veja **"E-mail (login e avisos)"** como *ativo*. Depois clique em **Entrar** na loja e peça um código para o seu e-mail. Se algo falhar, o painel mostra o último erro de envio em *Diagnóstico*.
 
