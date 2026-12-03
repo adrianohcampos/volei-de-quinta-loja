@@ -9,7 +9,7 @@ import {
 } from './orders.js';
 import { pixConfig } from './pix.js';
 import {
-  requestCode, verifyCode, getSession, requireSession, sessionCookie, logout, profile, updateProfile,
+  requestCode, verifyCode, startLogin, quickSignup, getSession, requireSession, sessionCookie, logout, profile, updateProfile,
   deleteAddress, importFromOrder,
 } from './auth.js';
 import { emailEnabled } from './email.js';
@@ -260,6 +260,7 @@ export async function onRequest(context) {
     if (path === '/shipping' && m === 'POST') return json(await quoteShipping(env, await readJson(request)));
     if (path === '/checkout' && m === 'POST') {
       const session = await getSession(env, request);
+      if (!session && emailEnabled(env)) throw new HttpError(401, 'Entre com seu e-mail para finalizar a compra.');
       return json(await createCheckout(env, url.origin, await readJson(request), session), 201);
     }
 
@@ -273,6 +274,19 @@ export async function onRequest(context) {
       }
       return b.email;
     };
+    if (path === '/auth/start' && m === 'POST') {
+      const b = await readJson(request);
+      await setSetting(env, 'site_origin', url.origin);
+      if (!emailEnabled(env)) throw new HttpError(503, 'O cadastro ainda não foi configurado na loja.');
+      const r = await startLogin(env, b.email);
+      return json(r.mode === 'code' ? { mode: 'code', emailMasked: r.email.replace(/^(.{2})[^@]*(@.*)$/, '$1•••$2') } : { mode: 'signup' });
+    }
+    if (path === '/auth/signup' && m === 'POST') {
+      const b = await readJson(request);
+      if (!emailEnabled(env)) throw new HttpError(503, 'O cadastro ainda não foi configurado na loja.');
+      const { token, customer } = await quickSignup(env, b.email, b.name);
+      return json(await profile(env, customer), 200, { 'set-cookie': sessionCookie(request, token) });
+    }
     if (path === '/auth/request-code' && m === 'POST') {
       const b = await readJson(request);
       await setSetting(env, 'site_origin', url.origin);
@@ -299,8 +313,8 @@ export async function onRequest(context) {
     }
     if (path === '/me' && m === 'GET') {
       const s = await getSession(env, request);
-      if (!s) return json({ customer: null, loginEnabled: emailEnabled(env) });
-      return json({ ...(await profile(env, s.customer)), loginEnabled: true }, 200, s.renew ? { 'set-cookie': sessionCookie(request, s.token) } : {});
+      if (!s) return json({ customer: null, loginEnabled: emailEnabled(env), loginRequired: emailEnabled(env) });
+      return json({ ...(await profile(env, s.customer)), loginEnabled: true, loginRequired: true }, 200, s.renew ? { 'set-cookie': sessionCookie(request, s.token) } : {});
     }
     if (path === '/me' && m === 'PUT') {
       const s = await requireSession(env, request);
@@ -370,7 +384,7 @@ export async function onRequest(context) {
     // Banco sem as tabelas/colunas de uma atualização: diz qual migração rodar
     const msg = String(e?.message || e);
     if (/no such (table|column)/i.test(msg)) {
-      const m = /customers|addresses|login_codes|sessions|notified/i.test(msg) ? '0003_contas' : /payment_method|customer_reported_at/i.test(msg) ? '0002_pix_direto' : null;
+      const m = /verified/i.test(msg) ? '0004_cadastro_rapido' : /customers|addresses|login_codes|sessions|notified/i.test(msg) ? '0003_contas' : /payment_method|customer_reported_at/i.test(msg) ? '0002_pix_direto' : null;
       return json({
         error: m
           ? `O banco de dados da loja precisa ser atualizado: rode uma vez no Console do D1 o arquivo migrations/${m}.console.sql.`

@@ -71,10 +71,61 @@ export async function verifyCode(env, rawEmail, rawCode) {
     await env.DB.prepare('INSERT INTO customers (id, email, created_at, updated_at) VALUES (?, ?, ?, ?)').bind(id, email, now, now).run();
     customer = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(id).first();
   }
+  // O dono do e-mail confirmou com o código: a conta fica confirmada e qualquer
+  // sessão aberta por cadastro rápido (sem código) é encerrada.
+  if (customer.verified === 0) {
+    await env.DB.batch([
+      env.DB.prepare('UPDATE customers SET verified = 1, updated_at = ? WHERE id = ?').bind(now, customer.id),
+      env.DB.prepare('DELETE FROM sessions WHERE customer_id = ? AND verified = 0').bind(customer.id),
+    ]);
+    customer = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(customer.id).first();
+  }
+  const token = await createSession(env, customer.id, 1);
+  return { token, customer };
+}
+
+async function createSession(env, customerId, verified) {
+  const now = nowSec();
   const token = randomToken(32);
-  await env.DB.prepare('INSERT INTO sessions (token_hash, customer_id, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(await sha256(token), customer.id, now, now + SESSION_DAYS * 86400, now)
+  await env.DB.prepare('INSERT INTO sessions (token_hash, customer_id, created_at, expires_at, last_seen_at, verified) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(await sha256(token), customerId, now, now + SESSION_DAYS * 86400, now, verified)
     .run();
+  return token;
+}
+
+// E-mail já conhecido (tem conta ou pedidos)? Então precisa do código para entrar.
+async function emailKnown(env, email) {
+  const c = await env.DB.prepare('SELECT 1 FROM customers WHERE email = ?').bind(email).first();
+  if (c) return true;
+  const o = await env.DB.prepare('SELECT 1 FROM orders WHERE email = ? LIMIT 1').bind(email).first();
+  return !!o;
+}
+
+// Passo 1 da identificação: e-mail novo -> cadastro rápido; e-mail conhecido -> código.
+export async function startLogin(env, rawEmail) {
+  const email = normEmail(rawEmail);
+  if (!validEmail(email)) throw new HttpError(400, 'E-mail inválido.');
+  if (!(await emailKnown(env, email))) return { mode: 'signup', email };
+  const r = await requestCode(env, email);
+  return { mode: 'code', email: r.email };
+}
+
+// Cadastro rápido (nome + e-mail), só para e-mail que ainda não tem conta.
+// A conta nasce "não confirmada"; quando o dono do e-mail entrar com código,
+// as sessões abertas assim são encerradas.
+export async function quickSignup(env, rawEmail, rawName) {
+  const email = normEmail(rawEmail);
+  if (!validEmail(email)) throw new HttpError(400, 'E-mail inválido.');
+  const name = clean(rawName, 100).replace(/\s+/g, ' ');
+  if (name.split(' ').length < 2) throw new HttpError(400, 'Informe nome e sobrenome.');
+  if (await emailKnown(env, email)) throw new HttpError(409, 'Este e-mail já tem cadastro. Entre com o código enviado por e-mail.');
+  const now = nowSec();
+  const id = 'C' + randomId(11);
+  await env.DB.prepare('INSERT INTO customers (id, email, name, created_at, updated_at, verified) VALUES (?, ?, ?, ?, ?, 0)')
+    .bind(id, email, name, now, now)
+    .run();
+  const customer = await env.DB.prepare('SELECT * FROM customers WHERE id = ?').bind(id).first();
+  const token = await createSession(env, id, 0);
   return { token, customer };
 }
 

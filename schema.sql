@@ -95,7 +95,8 @@ CREATE TABLE IF NOT EXISTS customers (
   phone      TEXT,
   cpf        TEXT,
   created_at INTEGER,
-  updated_at INTEGER
+  updated_at INTEGER,
+  verified   INTEGER DEFAULT 1     -- 0 = cadastro rápido ainda sem confirmação por código
 );
 
 CREATE TABLE IF NOT EXISTS addresses (
@@ -128,6 +129,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   customer_id  TEXT NOT NULL,
   created_at   INTEGER,
   expires_at   INTEGER,
-  last_seen_at INTEGER
+  last_seen_at INTEGER,
+  verified     INTEGER DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_customer ON sessions(customer_id);

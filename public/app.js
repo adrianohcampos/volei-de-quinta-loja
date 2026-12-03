@@ -40,10 +40,12 @@ function toast(msg) {
 // ---------- sessão do cliente ----------
 let me = null; // { customer, addresses } quando logado
 let loginEnabled = false;
+let loginRequired = false; // com o e-mail configurado, a compra exige identificação
 async function loadMe() {
   try {
     const r = await api('/me');
     loginEnabled = !!r.loginEnabled;
+    loginRequired = !!r.loginRequired;
     me = r.customer ? r : null;
   } catch { me = null; }
   renderAccountLink();
@@ -59,21 +61,34 @@ function renderAccountLink() {
   }
 }
 
-// Formulário de login em 2 passos (e-mail -> código). Reutilizado na tela Entrar e na página do pedido.
-function mountLogin(container, { email = '', order = null, onDone, intro = '' }) {
-  let step = order ? 'code-pending' : 'email';
+// Identificação: e-mail -> (e-mail novo) nome para cadastro rápido | (e-mail com conta) código de 6 dígitos.
+// Com "order", usa o e-mail do pedido e vai direto para o código (convite pós-compra no modo antigo).
+function mountLogin(container, { email = '', order = null, onDone, intro = '', cta = 'Continuar' }) {
+  let step = order ? 'order' : 'email';
   let sentTo = '';
+  const finish = (r) => { me = r; loginEnabled = true; renderAccountLink(); onDone && onDone(); };
   const draw = (msg = '') => {
-    if (step === 'email' || step === 'code-pending') {
+    if (step === 'email' || step === 'order') {
       container.innerHTML = `${intro}
         <form data-login="email">
-          ${order ? '' : `<div class="field"><label for="lg-email">Seu e-mail</label><input id="lg-email" type="email" autocomplete="email" inputmode="email" value="${esc(email)}" required></div>`}
-          ${msg}<button class="btn block">${order ? 'Enviar código para o meu e-mail' : 'Receber código'}</button>
+          ${order ? '' : `<div class="field"><label for="lg-email">Seu e-mail</label><input id="lg-email" type="email" autocomplete="email" inputmode="email" value="${esc(email)}" placeholder="voce@email.com" required></div>`}
+          ${msg}<button class="btn block">${order ? 'Enviar código para o meu e-mail' : esc(cta)}</button>
         </form>`;
+      container.querySelector('#lg-email')?.focus();
+    } else if (step === 'signup') {
+      container.innerHTML = `
+        <form data-login="signup">
+          <p class="muted" style="margin-top:0">Primeira compra? Só falta seu nome para criar seu cadastro.</p>
+          <div class="field"><label>E-mail</label><div class="saved-val">${esc(email)} <button type="button" class="link-btn" data-login="change">trocar</button></div></div>
+          <div class="field"><label for="lg-name">Nome completo</label><input id="lg-name" autocomplete="name" placeholder="Nome e sobrenome" required></div>
+          ${msg}<button class="btn block">Criar cadastro e continuar</button>
+          <p class="muted center" style="font-size:.78rem;margin:10px 0 0">Confira o e-mail: é por ele que você recebe os avisos do pedido e entra em outros aparelhos.</p>
+        </form>`;
+      container.querySelector('#lg-name').focus();
     } else {
-      container.innerHTML = `${intro}
+      container.innerHTML = `
         <form data-login="code">
-          <p class="muted" style="margin-top:0">Enviamos um código de 6 números para <b>${esc(sentTo)}</b>. Confira também a caixa de spam.</p>
+          <p class="muted" style="margin-top:0">Você já tem cadastro. Enviamos um código de 6 números para <b>${esc(sentTo)}</b> (confira também o spam).</p>
           <div class="field"><label for="lg-code">Código</label><input id="lg-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="000000" style="font-size:1.6rem;letter-spacing:.4em;text-align:center" required></div>
           ${msg}<button class="btn block">Entrar</button>
           <p class="center" style="margin:10px 0 0"><button type="button" class="link-btn" data-login="resend">Reenviar código</button>${order ? '' : ' · <button type="button" class="link-btn" data-login="change">Trocar e-mail</button>'}</p>
@@ -83,9 +98,8 @@ function mountLogin(container, { email = '', order = null, onDone, intro = '' })
       c.addEventListener('input', () => { c.value = digits(c.value).slice(0, 6); if (c.value.length === 6) container.querySelector('form').requestSubmit(); });
     }
   };
-  const send = async () => {
-    const body = order ? { orderId: order.id, token: order.token } : { email: (email = container.querySelector('#lg-email')?.value.trim() || email) };
-    const r = await api('/auth/request-code', { method: 'POST', body });
+  const sendCode = async () => {
+    const r = await api('/auth/request-code', { method: 'POST', body: order ? { orderId: order.id, token: order.token } : { email } });
     sentTo = r.emailMasked; step = 'code'; draw();
   };
   container.onsubmit = async (e) => {
@@ -93,20 +107,28 @@ function mountLogin(container, { email = '', order = null, onDone, intro = '' })
     const btn = container.querySelector('form .btn');
     btn.disabled = true;
     try {
-      if (step !== 'code') await send();
-      else {
+      if (step === 'order') await sendCode();
+      else if (step === 'email') {
+        email = container.querySelector('#lg-email').value.trim().toLowerCase();
+        const r = await api('/auth/start', { method: 'POST', body: { email } });
+        if (r.mode === 'signup') { step = 'signup'; draw(); }
+        else { sentTo = r.emailMasked; step = 'code'; draw(); }
+      } else if (step === 'signup') {
+        finish(await api('/auth/signup', { method: 'POST', body: { email, name: container.querySelector('#lg-name').value } }));
+      } else {
         const code = container.querySelector('#lg-code').value;
-        const body = order ? { orderId: order.id, token: order.token, code } : { email, code };
-        const r = await api('/auth/verify', { method: 'POST', body });
-        me = r; loginEnabled = true; renderAccountLink();
-        onDone && onDone();
+        finish(await api('/auth/verify', { method: 'POST', body: order ? { orderId: order.id, token: order.token, code } : { email, code } }));
       }
-    } catch (err) { draw(`<div class="msg err">${esc(err.message)}</div>`); }
+    } catch (err) {
+      if (/já tem cadastro/i.test(err.message)) { try { await sendCode(); return; } catch {} }
+      draw(`<div class="msg err">${esc(err.message)}</div>`);
+      if (step === 'signup') container.querySelector('#lg-name').value = '';
+    }
   };
   container.onclick = async (e) => {
     const act = e.target.dataset?.login;
     if (act === 'change') { step = 'email'; draw(); }
-    if (act === 'resend') { try { await send(); toast('Código reenviado!'); } catch (err) { draw(`<div class="msg err">${esc(err.message)}</div>`); } }
+    if (act === 'resend') { try { await sendCode(); toast('Código reenviado!'); } catch (err) { draw(`<div class="msg err">${esc(err.message)}</div>`); } }
   };
   draw();
 }
@@ -630,7 +652,7 @@ async function viewCart() {
       document.getElementById('cep').value = fmtCep(b.dataset.cep);
       document.getElementById('cep-form').requestSubmit();
     } else if (b.id === 'go') {
-      if (!pending && !quoting) location.hash = '#/checkout';
+      if (!pending && !quoting) location.hash = !me && loginRequired ? '#/entrar?volta=checkout' : '#/checkout';
     }
   };
   cleanup = () => { clearTimeout(timer); app.onsubmit = app.onchange = app.onclick = null; };
@@ -641,6 +663,7 @@ async function viewCheckout() {
   document.title = 'Finalizar · Vôlei de Quinta';
   let ship = store.get('vq_ship', null);
   if (!cart.length || !ship) { location.hash = '#/carrinho'; return; }
+  if (!me && loginRequired) { location.hash = '#/entrar?volta=checkout'; return; }
   const r = await repriceCart();
   const c = me?.customer || null;
   const saved = c ? { name: c.name, phone: c.phone } : store.get('vq_buyer', {});
@@ -675,11 +698,11 @@ async function viewCheckout() {
     app.innerHTML = `
       <p><a href="#/carrinho" class="muted">← Voltar ao carrinho</a></p>
       <h1>Finalizar pedido</h1>
-      ${!c && loginEnabled ? `<div class="msg login-hint">Já comprou com a gente? <a href="#/entrar?volta=checkout"><b>Entre com seu e-mail</b></a> e seus dados vêm preenchidos.</div>` : ''}
+      <ol class="flow"><li class="done">Carrinho</li><li class="done">Identificação</li><li class="now">Pagamento</li></ol>
       <form id="ck" class="two" novalidate>
         <div class="panel">
           <h3>Seus dados</h3>
-          ${c ? `<p class="muted" style="margin-top:0">Comprando como <b>${esc(c.email)}</b></p>` : ''}
+          ${c ? `<p class="muted" style="margin-top:0">Comprando como <b>${esc(c.email)}</b> · <button type="button" class="link-btn" id="switch-acct">não é você?</button></p>` : ''}
           <div class="grid-form">
             <div class="field c6"><label for="name">Nome completo</label><input id="name" autocomplete="name" value="${v('name')}" required></div>
             ${c ? '' : `<div class="field c3"><label for="email">E-mail</label><input id="email" type="email" autocomplete="email" value="${v('email')}" required></div>`}
@@ -776,7 +799,8 @@ async function viewCheckout() {
   }
 
   render();
-  document.getElementById('name')?.focus(); // ao abrir a página, começa pelo nome
+  // ao abrir a página, foco no primeiro campo vazio (nome; se já veio do cadastro, o celular)
+  (['name', 'phone', 'cpf'].map((id) => document.getElementById(id)).find((el) => el && !el.value) || document.getElementById('name'))?.focus();
 
   app.onchange = async (e) => {
     if (e.target.name === 'ship') { ship.index = Number(e.target.value); store.set('vq_ship', ship); drawSummary(); }
@@ -789,7 +813,11 @@ async function viewCheckout() {
       else drawSummary();
     }
   };
-  app.onclick = (e) => {
+  app.onclick = async (e) => {
+    if (e.target.id === 'switch-acct') {
+      await api('/auth/logout', { method: 'POST' }).catch(() => {});
+      me = null; renderAccountLink(); location.hash = '#/entrar?volta=checkout'; return;
+    }
     if (e.target.id !== 'chg-cpf') return;
     editCpf = true;
     const keep = Object.fromEntries(['name', 'phone', 'cep', ...LOCKABLE, 'number', 'complement'].map((id) => [id, document.getElementById(id)?.value]));
@@ -820,6 +848,7 @@ async function viewCheckout() {
       if (c) loadMe(); // atualiza endereços/dados salvos
       location.hash = `#/pedido/${res.orderId}?t=${res.token}`;
     } catch (err) {
+      if (/Entre com seu e-mail/i.test(err.message)) { me = null; renderAccountLink(); location.hash = '#/entrar?volta=checkout'; return; }
       msg.innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
       btn.disabled = false; btn.textContent = 'Gerar Pix';
       if (/frete|preços/i.test(err.message)) await requote(addressId ? addrs.find((a) => a.id === addressId).cep : digits(f('cep')));
@@ -997,19 +1026,28 @@ async function viewMyOrders() {
 
 // ---------- entrar ----------
 async function viewLogin(params) {
-  document.title = 'Entrar · Vôlei de Quinta';
-  const back = params.get('volta') === 'checkout' ? '#/checkout' : '#/conta';
+  const checkout = params.get('volta') === 'checkout';
+  document.title = (checkout ? 'Identificação' : 'Entrar') + ' · Vôlei de Quinta';
+  const back = checkout ? '#/checkout' : '#/conta';
   if (me) { location.hash = back; return; }
-  app.innerHTML = `<div class="panel" style="max-width:420px;margin:10px auto">
-    <h1 style="font-size:1.8rem">Entrar</h1><div id="login-box"></div></div>`;
+  app.innerHTML = `
+    ${checkout ? `<ol class="flow"><li class="done">Carrinho</li><li class="now">Identificação</li><li>Pagamento</li></ol>` : ''}
+    <div class="panel" style="max-width:440px;margin:10px auto">
+      <h1 style="font-size:1.8rem">${checkout ? 'Identifique-se' : 'Entrar'}</h1><div id="login-box"></div>
+    </div>`;
   if (!loginEnabled) {
-    document.getElementById('login-box').innerHTML = '<p class="muted">O login ainda não está disponível. Você pode comprar normalmente sem conta.</p><a class="btn" href="#/">Ver camisetas</a>';
+    document.getElementById('login-box').innerHTML = checkout
+      ? (location.hash = '#/checkout', '')
+      : '<p class="muted">O cadastro ainda não está disponível.</p><a class="btn" href="#/">Ver produtos</a>';
     return;
   }
   mountLogin(document.getElementById('login-box'), {
     email: store.get('vq_buyer', {}).email || '',
-    intro: '<p class="muted" style="margin-top:0">Sem senha: enviamos um código para o seu e-mail. Você fica conectado neste aparelho e seus dados ficam salvos para as próximas compras.</p>',
-    onDone: () => { toast('Pronto, você entrou!'); location.hash = back; },
+    cta: checkout ? 'Continuar para o pagamento' : 'Continuar',
+    intro: `<p class="muted" style="margin-top:0">${checkout
+      ? 'Digite seu e-mail para finalizar. Primeira compra? É só informar seu nome, sem senha. Você continua conectado neste aparelho.'
+      : 'Digite seu e-mail. Sem senha: se você já tem cadastro, enviamos um código; se não, é só informar seu nome.'}</p>`,
+    onDone: () => { toast(checkout ? 'Pronto! Agora é só finalizar.' : 'Pronto, você entrou!'); location.hash = back; },
   });
 }
 

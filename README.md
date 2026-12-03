@@ -28,7 +28,7 @@ Você escolhe uma no `wrangler.toml` (`PAYMENT_MODE`) e pode trocar quando quise
 | **Pix** | Gera o QR Code e o Pix Copia e Cola do pedido. |
 | **Pedido na Vavi** | Com o pagamento confirmado, envia o pedido para a Vavi com o SKU de cada variação. |
 | **Acompanhamento** | Os webhooks da Vavi atualizam a página do pedido: em produção, a caminho (com rastreio) e entregue. |
-| **Conta do cliente** | Login sem senha: o cliente digita o e-mail, recebe um código de 6 números e fica conectado por 1 ano (renovado a cada visita). Nome, telefone, CPF e endereços ficam salvos, e a próxima compra é só escolher a camiseta e gerar o Pix. Comprar sem conta continua possível. |
+| **Conta do cliente** | A compra exige identificação, feita entre o carrinho e o pagamento: o cliente digita o e-mail. **E-mail novo:** informa só o nome (cadastro rápido, sem senha nem código) e já segue para o pagamento. **E-mail que já tem cadastro:** recebe um código de 6 números. Ele fica conectado por 1 ano, renovado a cada visita, e nome, telefone, CPF e endereços ficam salvos para as próximas compras. |
 | **Avisos por e-mail** | O cliente recebe um e-mail em cada etapa: pagamento confirmado, em produção, enviado (com código de rastreio) e entregue. |
 
 **Tarefas manuais do organizador:**
@@ -224,6 +224,8 @@ Commits em outras branches não publicam nada, a menos que você ative *non-prod
 
 ## Mudanças no banco
 
+**Atualização do cadastro rápido (dezembro/2026):** rode **uma vez**, no Console do D1, o conteúdo de [`migrations/0004_cadastro_rapido.console.sql`](migrations/0004_cadastro_rapido.console.sql). Sem isso, o cadastro rápido dá erro. Se você ainda não rodou a 0003, rode a 0003 antes.
+
 **Atualização de contas (dezembro/2026):** quem criou o banco antes do login por e-mail precisa rodar **uma vez**, no Console do D1, o conteúdo de [`migrations/0003_contas.console.sql`](migrations/0003_contas.console.sql) (abra, clique em *Raw*, copie a linha inteira e execute). Ele cria as tabelas de clientes, endereços e sessões. Sem isso, o login dá erro.
 
 
@@ -255,7 +257,8 @@ npm run dev                      # http://localhost:8787
 | Frete sempre "Entrega padrão R$ 25" | A resposta da cotação da Vavi veio num formato não reconhecido. O painel mostra a resposta bruta em "Diagnóstico"; me mande esse texto que ajusto a leitura. |
 | "Não foi possível gerar o Pix" (Mercado Pago) | Falta chave Pix na conta do Mercado Pago, o token é de teste, ou o e-mail do comprador é o mesmo da conta vendedora. |
 | Aviso no WhatsApp não chega | No painel, veja *WhatsApp* e clique em **Testar WhatsApp**. "APIKey is invalid" = chave errada; refaça a ativação. O número deve ter +55 e DDD. |
-| Login: "ainda não foi configurado" | Falta o segredo `RESEND_API_KEY` (passo 5.1). |
+| Login: "ainda não foi configurado" | Falta o segredo `RESEND_API_KEY` (passo 5.1). Sem ele, a loja volta a aceitar compra sem cadastro, para não travar as vendas. |
+| Cadastro rápido dá erro de banco | Falta rodar a migração `0004_cadastro_rapido.console.sql` (seção *Mudanças no banco*). |
 | Login: "Não conseguimos enviar o e-mail" | Domínio ainda não verificado no Resend, ou `EMAIL_FROM` com um domínio diferente do verificado. Veja o erro em *Diagnóstico* no painel. |
 | Login: erro "no such table: login_codes" | Falta rodar a migração `0003_contas.console.sql` (seção *Mudanças no banco*). |
 | Código não chega | Confira a caixa de spam. O mesmo e-mail só pode pedir um código por minuto, e até 5 por hora. |
@@ -300,6 +303,7 @@ wrangler.toml               configuração (sem segredos: o repositório é púb
 - **Mercado Pago:** o pagamento é confirmado consultando o próprio Mercado Pago, nunca pelo conteúdo do aviso.
 - Os webhooks da Vavi são validados por assinatura HMAC, e eventos repetidos são ignorados.
 - Cada pedido tem um link secreto. O CPF não aparece na página do cliente.
+- **Cadastro rápido sem código:** só vale para e-mail que nunca foi usado na loja; a conta fica "não confirmada". Quando o dono do e-mail entra com o código, todas as sessões abertas por cadastro rápido daquele e-mail são encerradas. Assim, quem cadastrar o e-mail de outra pessoa perde o acesso assim que a pessoa entrar.
 - **Login:**
   - O código vale 10 minutos e aceita 5 tentativas; o mesmo e-mail pede no máximo 1 código por minuto e 5 por hora.
   - A sessão fica num cookie `HttpOnly`, que o código da página não consegue ler, e o banco guarda só o *hash* da sessão.
