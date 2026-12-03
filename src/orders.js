@@ -338,7 +338,7 @@ export async function reportPaid(env, order) {
 // O organizador confirma que o dinheiro caiu na conta
 export async function markPaidManually(env, id) {
   const res = await env.DB.prepare(
-    `UPDATE orders SET status = 'pago', paid_at = ?, updated_at = ? WHERE id = ? AND payment_method = 'pix_direto'
+    `UPDATE orders SET status = 'pago', paid_at = ?, updated_at = ?, cancel_reason = NULL, cancelled_at = NULL WHERE id = ? AND payment_method = 'pix_direto'
      AND status IN ('aguardando_pagamento','expirado','cancelado')`
   )
     .bind(nowSec(), nowSec(), id)
@@ -350,14 +350,37 @@ export async function markPaidManually(env, id) {
   return sent;
 }
 
-export async function cancelManually(env, id) {
-  const res = await env.DB.prepare(
-    `UPDATE orders SET status = 'cancelado', updated_at = ? WHERE id = ? AND status IN ('aguardando_pagamento','expirado')`
-  )
-    .bind(nowSec(), id)
-    .run();
-  if ((res.meta?.changes ?? 0) === 0) throw new HttpError(400, 'Só pedidos não pagos podem ser cancelados.');
-  return getOrder(env, id);
+// Cancelamento pelo painel, em qualquer etapa, com motivo. Não reativa sozinho depois.
+export async function cancelOrder(env, id, rawReason, { notifyCustomer = true } = {}) {
+  const reason = clean(rawReason, 300);
+  if (reason.length < 3) throw new HttpError(400, 'Informe o motivo do cancelamento.');
+  const o = await getOrder(env, id);
+  if (!o) throw new HttpError(404, 'Pedido não encontrado.');
+  if (o.status === 'cancelado' && o.cancel_reason) throw new HttpError(400, 'Este pedido já foi cancelado.');
+  await updateOrder(env, id, { status: 'cancelado', cancel_reason: reason, cancelled_at: nowSec() });
+  const wasPaid = !!o.paid_at;
+  if (notifyCustomer) await notifyOrder(env, id, 'cancelado', { reason, wasPaid });
+  const pendencias = [];
+  if (wasPaid) pendencias.push(`Devolva o pagamento de R$ ${Number(o.total).toFixed(2).replace('.', ',')} ao cliente (${o.payment_method === 'pix_direto' ? 'Pix de volta' : 'Devolver no Mercado Pago'}).`);
+  if (o.vavi_draft_id || o.vavi_order_id || ['enviado_vavi', 'confirmado', 'erro_vavi'].includes(o.status)) {
+    pendencias.push(o.vavi_order_id || o.status === 'confirmado'
+      ? 'O pedido já estava na produção da Vavi: cancele também no portal da Vavi.'
+      : 'Descarte o rascunho no portal da Vavi.');
+  }
+  return {
+    mensagem: `Pedido ${id} cancelado.${notifyCustomer ? ' O cliente foi avisado por e-mail.' : ''}${pendencias.length ? ' Pendências: ' + pendencias.join(' ') : ''}`,
+    pendencias,
+  };
+}
+
+// Custo real pago à Vavi (produção + frete) informado no painel; vazio volta para a estimativa
+export async function setOrderCost(env, id, value) {
+  const o = await getOrder(env, id);
+  if (!o) throw new HttpError(404, 'Pedido não encontrado.');
+  const v = value === '' || value === null || value === undefined ? null : round2(num(value, NaN));
+  if (v !== null && !(v >= 0 && v < 100000)) throw new HttpError(400, 'Valor inválido.');
+  await updateOrder(env, id, { vavi_cost: v });
+  return { ok: true, vaviCost: v };
 }
 
 // ------------------------------------------------------------------ Pagamento
@@ -372,10 +395,16 @@ export async function applyPayment(env, order, payment) {
     }
     // Atualização atômica: só um processo marca como pago e envia para a Vavi
     const res = await env.DB.prepare(
-      `UPDATE orders SET status = 'pago', paid_at = ?, updated_at = ? WHERE id = ? AND status IN ('aguardando_pagamento','expirado','cancelado','erro_pagamento')`
+      `UPDATE orders SET status = 'pago', paid_at = ?, updated_at = ? WHERE id = ? AND cancel_reason IS NULL
+       AND status IN ('aguardando_pagamento','expirado','cancelado','erro_pagamento')`
     )
       .bind(nowSec(), nowSec(), order.id)
       .run();
+    // taxa do Mercado Pago (para o financeiro)
+    const fee = Array.isArray(payment.fee_details) && payment.fee_details.length
+      ? payment.fee_details.reduce((t, f) => t + num(f.amount), 0)
+      : payment.transaction_details?.net_received_amount != null ? num(payment.transaction_amount) - num(payment.transaction_details.net_received_amount) : null;
+    if (fee !== null && Number.isFinite(fee)) await updateOrder(env, order.id, { payment_fee: round2(fee) });
     if ((res.meta?.changes ?? 0) > 0) {
       const sent = await sendOrderToVavi(env, await getOrder(env, order.id));
       await notifyOrder(env, order.id, 'pago');
@@ -564,6 +593,7 @@ export async function handleVaviEvent(env, evt) {
     default:
       return { ignored: evt.eventType };
   }
+  if (order.cancel_reason) delete f.status; // cancelado no painel: só registra o que a Vavi informou
   await updateOrder(env, order.id, f);
 
   // Avisos ao organizador no WhatsApp
@@ -571,6 +601,7 @@ export async function handleVaviEvent(env, evt) {
   if (evt.eventType === 'integration_order.discarded') await notifyAdmin(env, order.id, 'descartado');
 
   // Avisos por e-mail ao cliente (cada um é enviado uma vez só)
+  if (order.cancel_reason) return { ok: true, cancelado: true };
   const vs = String(f.vavi_status || '');
   if (['Delivered', 'Attended'].includes(vs)) await notifyOrder(env, order.id, 'entregue');
   else if (evt.eventType === 'order.tracking' && (f.tracking_code || ['Transit', 'Dispatch'].includes(vs))) await notifyOrder(env, order.id, 'enviado');
@@ -585,6 +616,7 @@ export function publicOrder(o, env) {
   const expired = o.status === 'aguardando_pagamento' && o.pix_expires_at < nowSec() && !o.customer_reported_at;
   return {
     id: o.id,
+    cancelReason: o.status === 'cancelado' ? o.cancel_reason || null : null,
     status: expired ? 'expirado' : o.status,
     vaviStatus: o.vavi_status,
     createdAt: o.created_at,

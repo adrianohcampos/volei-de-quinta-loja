@@ -32,6 +32,33 @@
     .measure-row { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--navy-600); }
     .measure-row select, .measure-row input { background: var(--navy-900); border: 1.5px solid var(--navy-600); color: var(--text); border-radius: 10px; padding: 8px 10px; width: 100%; font: inherit; font-size: .85rem; }
     @media (max-width: 820px) { .measure-row { grid-template-columns: 1fr; } }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; }
+    .chip-f { background: var(--navy-900); color: var(--text); border: 1.5px solid var(--navy-600); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+    .chip-f small { color: var(--muted); margin-left: 2px; }
+    .chip-f:hover { border-color: var(--steel); }
+    .chip-f[aria-pressed="true"] { background: var(--gold); border-color: var(--gold); color: var(--navy-900); }
+    .chip-f[aria-pressed="true"] small { color: var(--navy-700); }
+    .btn.danger { background: var(--err); color: #fff; box-shadow: none; }
+    .btn.sm.danger { background: transparent; color: var(--err); border: 1.5px solid rgba(255,122,122,.45); }
+    .btn.sm.danger:hover { background: rgba(255,122,122,.12); }
+    td.actions { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; min-width: 140px; }
+    .star { background: none; border: 0; font-size: 1.5rem; cursor: pointer; color: var(--navy-600); line-height: 1; padding: 2px 6px; }
+    .star.on { color: var(--gold); }
+    .star:hover { color: var(--gold); }
+    .feat-cell { white-space: nowrap; }
+    .feat-cell .btn.sm { padding: 4px 8px; margin-left: 2px; }
+    .thumb { width: 48px; height: 48px; object-fit: cover; border-radius: 8px; background: #fff; }
+    .cost-form, .vcost-form { display: flex; gap: 6px; align-items: center; }
+    .cost-form input, .vcost-form input { width: 110px; background: var(--navy-900); border: 1.5px solid var(--navy-600); color: var(--text); border-radius: 8px; padding: 6px 8px; font: inherit; font-size: .85rem; }
+    .kpi small { display: block; font-size: .75rem; margin-top: 2px; }
+    .kpi.profit { border-color: rgba(67,196,134,.45); }
+    .kpi.profit b { color: var(--ok); }
+    b.pos { color: var(--ok); } b.neg { color: var(--err); }
+    tr.muted-row td { opacity: .55; }
+    .check { display: flex; align-items: center; gap: 8px; font-size: .9rem; cursor: pointer; }
+    .field textarea { background: var(--navy-900); border: 1.5px solid var(--navy-600); color: var(--text); border-radius: 10px; padding: 10px 12px; font: inherit; resize: vertical; width: 100%; }
+    .field textarea:focus { border-color: var(--gold); outline: none; }
+    .modal footer { gap: 10px; }
     tr.hl td:first-child { box-shadow: inset 4px 0 0 var(--gold); }
   </style>
 </head>

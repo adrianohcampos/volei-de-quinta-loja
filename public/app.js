@@ -293,7 +293,7 @@ async function viewCatalog(params) {
 function cardHTML(p) {
   const promo = p.regularPrice && p.price < p.regularPrice;
   return `<a class="card" href="#/p/${esc(p.id)}">
-    <div class="img">${p.cover ? `<img src="${esc(p.cover)}" alt="${esc(p.name)}" loading="lazy">` : '<img class="placeholder" src="/assets/emblema.webp" alt="">'}</div>
+    <div class="img">${p.featured ? '<span class="feat">★ Destaque</span>' : ''}${p.cover ? `<img src="${esc(p.cover)}" alt="${esc(p.name)}" loading="lazy">` : '<img class="placeholder" src="/assets/emblema.webp" alt="">'}</div>
     <div class="body"><h3>${esc(p.name)}</h3>
       <span class="from">a partir de</span><br><span class="price">${brl(p.price)}${promo ? `<s>${brl(p.regularPrice)}</s>` : ''}</span>
     </div></a>`;
@@ -950,6 +950,14 @@ async function viewOrder(id, params) {
       return;
     }
 
+    if (o.status === 'cancelado' && o.cancelReason) {
+      main.innerHTML = `<div class="empty panel"><img src="/assets/emblema.webp" alt=""><h2>Pedido cancelado</h2>
+        <p class="muted">O pedido <b>${esc(o.id)}</b> foi cancelado.</p>
+        <div class="msg err" style="text-align:left;max-width:520px;margin:12px auto"><b>Motivo:</b> ${esc(o.cancelReason)}</div>
+        ${o.paidAt ? `<p class="muted">Como o pagamento já tinha sido feito, o valor será devolvido pelo Pix. Dúvidas? ${wa}.</p>` : `<p class="muted">Dúvidas? ${wa}.</p>`}
+        <a class="btn" href="#/">Voltar para a loja</a></div>${summary}`;
+      return;
+    }
     if (o.status === 'expirado' || o.status === 'cancelado' || o.status === 'erro_pagamento') {
       main.innerHTML = `<div class="empty panel"><img src="/assets/emblema.webp" alt=""><h2>${o.status === 'cancelado' ? (o.paymentMethod === 'pix_direto' ? 'Pedido cancelado' : 'Pagamento não aprovado') : 'Pix expirado'}</h2>
         <p class="muted">${o.status === 'cancelado' && o.paymentMethod === 'pix_direto' ? `O pedido <b>${esc(o.id)}</b> foi cancelado.` : `O pedido <b>${esc(o.id)}</b> não foi pago a tempo.`} Se você pagou, ${wa} com o comprovante.</p>

@@ -197,6 +197,16 @@ Se não quiser produzir esse pedido de teste, descarte o rascunho na Vavi.
 
 ---
 
+## Painel (`/admin`)
+
+| Aba | Para que serve |
+|---|---|
+| **Pedidos** | Lista com filtros (Precisam de você, Aguardando Pix, Em andamento, Cancelados). Botões: marcar como pago, reenviar ou verificar na Vavi e **Cancelar** (com motivo, que o cliente vê na página do pedido e por e-mail). |
+| **Produtos** | **★ Destaque**: o produto aparece primeiro na vitrine, com selo, na ordem das setas. **Custo por peça**: quanto a Vavi cobra por peça, usado para estimar o lucro. Também ficam aqui as tabelas de medidas. |
+| **Financeiro** | Por período: quanto você recebeu, quanto pagou à Vavi, as taxas e o **lucro**. Em cada pedido, informe o **valor real pago à Vavi** ao converter o rascunho; enquanto não informar, a loja estima com o custo por peça + o frete cobrado. Pode baixar uma planilha (CSV). |
+| **Integrações** | Status da Vavi, do pagamento, do e-mail, do WhatsApp e do webhook, com botões de teste. |
+| **Diagnóstico** | Teste de frete e as respostas brutas da Vavi, para investigar problemas. |
+
 ## Rotina do organizador
 
 **Pix direto:**
@@ -223,6 +233,8 @@ Todo commit na branch `main` publica uma nova versão automaticamente. Acompanhe
 Commits em outras branches não publicam nada, a menos que você ative *non-production branch builds* nas configurações. Se ativar, lembre que a prévia usa o mesmo banco da loja de verdade.
 
 ## Mudanças no banco
+
+**Atualização do painel (dezembro/2026):** rode **uma vez**, no Console do D1, o conteúdo de [`migrations/0005_admin.console.sql`](migrations/0005_admin.console.sql). Ele cria os campos de cancelamento, custo, destaque e os limites de acesso. Rode as migrações na ordem: 0003, 0004 e depois 0005.
 
 **Atualização do cadastro rápido (dezembro/2026):** rode **uma vez**, no Console do D1, o conteúdo de [`migrations/0004_cadastro_rapido.console.sql`](migrations/0004_cadastro_rapido.console.sql). Sem isso, o cadastro rápido dá erro. Se você ainda não rodou a 0003, rode a 0003 antes.
 
@@ -297,6 +309,20 @@ wrangler.toml               configuração (sem segredos: o repositório é púb
 ```
 
 ### Segurança
+
+- **Limites por IP:**
+  - cadastro rápido: 5 por hora;
+  - envio de código: 15 por hora;
+  - novos pedidos: 15 por hora;
+  - cotação de frete: 80 por hora.
+- **Painel:** 10 chaves erradas em 15 minutos bloqueiam o acesso daquele IP por 15 minutos.
+- **Origem:** requisições que alteram dados só são aceitas quando vêm da própria loja; os webhooks são a exceção.
+- **Cabeçalhos de segurança:**
+  - CSP: o navegador só executa scripts da própria loja;
+  - HSTS;
+  - proibição de abrir a loja dentro de outro site;
+  - nosniff.
+- **Erros:** erros internos não mostram detalhes técnicos ao público.
 
 - O preço é sempre recalculado no servidor (o navegador não define valores).
 - **Pix direto:** só o organizador, com a `ADMIN_KEY`, consegue marcar um pedido como pago. O botão "Já paguei" do cliente só avisa.

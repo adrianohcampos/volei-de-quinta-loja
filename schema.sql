@@ -22,7 +22,10 @@ CREATE TABLE IF NOT EXISTS products (
   active           INTEGER DEFAULT 1,
   list_order       INTEGER DEFAULT 0,
   seen_at          INTEGER DEFAULT 0,
-  detail_synced_at INTEGER DEFAULT 0
+  detail_synced_at INTEGER DEFAULT 0,
+  featured         INTEGER DEFAULT 0,   -- produto em destaque (aparece primeiro)
+  featured_order   INTEGER DEFAULT 0,
+  unit_cost        REAL                 -- custo de produção por peça na Vavi
 );
 
 CREATE TABLE IF NOT EXISTS variations (
@@ -75,7 +78,11 @@ CREATE TABLE IF NOT EXISTS orders (
   carrier         TEXT,
   payment_method  TEXT,               -- pix_direto | mercadopago
   customer_reported_at INTEGER,       -- cliente clicou em "Já paguei" (Pix direto)
-  notified        TEXT                -- avisos por e-mail já enviados (pago,producao,enviado,entregue)
+  notified        TEXT,               -- avisos por e-mail já enviados (pago,producao,enviado,entregue)
+  cancel_reason   TEXT,               -- motivo do cancelamento feito no painel
+  cancelled_at    INTEGER,
+  vavi_cost       REAL,               -- quanto foi pago à Vavi por este pedido (produção + frete)
+  payment_fee     REAL                -- taxa do meio de pagamento
 );
 CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_vavi_order ON orders(vavi_order_id);
@@ -133,3 +140,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   verified     INTEGER DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_customer ON sessions(customer_id);
+
+-- Limites de acesso por IP (proteção contra abuso)
+CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, count INTEGER, window_start INTEGER);

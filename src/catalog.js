@@ -4,6 +4,7 @@ import { listCatalogPage, getDesign } from './vavi.js';
 import { nowSec, num, sanitizeHtml, parseJSON } from './util.js';
 import { retryPendingVaviOrders } from './orders.js';
 import { refreshMeasurements, chartForProduct } from './measurements.js';
+import { cleanup as cleanupRateLimits } from './ratelimit.js';
 
 // O plano grátis permite ~50 chamadas externas por requisição; por isso os
 // detalhes são buscados em lotes (os mais desatualizados primeiro).
@@ -159,6 +160,7 @@ export async function runSync(env, { detailsLimit = DETAILS_PER_RUN } = {}) {
     } catch (e) {
       stats.errors.push(`medidas: ${e.message}`);
     }
+    await cleanupRateLimits(env);
     await setSetting(env, 'last_sync', String(nowSec()));
     await setSetting(env, 'last_sync_stats', JSON.stringify(stats));
     return stats;
@@ -205,11 +207,12 @@ export function categoryOf(productName, fallbackName) {
 
 export async function listProducts(env) {
   const { results } = await env.DB.prepare(
-    `SELECT p.id, p.name, p.product_name, p.cover_url, p.photos, p.min_price, p.regular_min, p.attributes
-     FROM products p WHERE p.active = 1 AND p.detail_synced_at > 0
+    `SELECT p.* FROM products p WHERE p.active = 1 AND p.detail_synced_at > 0
        AND EXISTS (SELECT 1 FROM variations v WHERE v.product_id = p.id AND v.active = 1)
      ORDER BY p.list_order ASC`
   ).all();
+  // Destaques primeiro (na ordem escolhida no painel), depois a ordem da Vavi
+  (results || []).sort((a, b) => (b.featured || 0) - (a.featured || 0) || (a.featured ? (a.featured_order || 0) - (b.featured_order || 0) : 0) || a.list_order - b.list_order);
   // Cores de cada produto (para a busca achar "azul", "preta"...)
   const vars = await env.DB.prepare('SELECT product_id, vals, raw FROM variations WHERE active = 1').all();
   const colors = {};
@@ -230,6 +233,7 @@ export async function listProducts(env) {
     cover: p.cover_url || parseJSON(p.photos, [])[0] || null,
     price: p.min_price,
     regularPrice: p.regular_min,
+    featured: !!p.featured,
   }));
 }
 

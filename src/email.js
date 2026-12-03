@@ -107,6 +107,11 @@ const NOTICES = {
     title: 'Pedido a caminho!',
     text: 'Seu pedido saiu para entrega.',
   },
+  cancelado: {
+    subject: (o) => `Pedido ${o.id} cancelado`,
+    title: 'Pedido cancelado',
+    text: 'Seu pedido foi cancelado.',
+  },
   entregue: {
     subject: (o) => `Pedido ${o.id} entregue`,
     title: 'Pedido entregue',
@@ -115,7 +120,7 @@ const NOTICES = {
 };
 
 // Envia o aviso uma única vez por tipo e por pedido. Nunca lança erro.
-export async function notifyOrder(env, orderId, kind) {
+export async function notifyOrder(env, orderId, kind, extra = {}) {
   try {
     if (!emailEnabled(env) || !NOTICES[kind]) return;
     const o = await getOrder(env, orderId);
@@ -124,7 +129,12 @@ export async function notifyOrder(env, orderId, kind) {
     if (sent.has(kind)) return;
     sent.add(kind);
     await updateOrder(env, o.id, { notified: [...sent].join(',') }); // marca antes de enviar: evita duplicar
-    const n = NOTICES[kind];
+    const n = { ...NOTICES[kind] };
+    if (kind === 'cancelado') {
+      n.text = `Seu pedido foi cancelado. Motivo: ${extra.reason || 'não informado'}.` +
+        (extra.wasPaid ? ' Como o pagamento já tinha sido feito, vamos devolver o valor pelo Pix.' : '') +
+        ' Qualquer dúvida, é só responder este e-mail ou falar com a organização do grupo.';
+    }
     const origin = await siteOrigin(env);
     const link = origin ? `${origin}/#/pedido/${o.id}?t=${o.access_token}` : null;
     const items = parseJSON(o.items, []);

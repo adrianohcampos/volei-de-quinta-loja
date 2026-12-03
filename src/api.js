@@ -5,7 +5,7 @@ import { maybeSync, runSync, listProducts, getProduct, priceItems } from './cata
 import {
   quoteShipping, createCheckout, refreshPayment, expireIfNeeded, publicOrder,
   handleMercadoPagoWebhook, handleVaviEvent, sendOrderToVavi,
-  paymentMode, reportPaid, markPaidManually, cancelManually, simulateFreight, buildPackage, checkVaviDraft,
+  paymentMode, reportPaid, markPaidManually, cancelOrder, setOrderCost, simulateFreight, buildPackage, checkVaviDraft,
 } from './orders.js';
 import { pixConfig } from './pix.js';
 import {
@@ -15,6 +15,8 @@ import {
 import { emailEnabled } from './email.js';
 import { whatsappEnabled, sendWhatsapp } from './whatsapp.js';
 import { adminOverview, setMapEntry, refreshMeasurements } from './measurements.js';
+import { limit, peek, hit, clear, clientIp } from './ratelimit.js';
+import { adminProducts, updateAdminProduct, moveFeatured, finance } from './admin.js';
 import { webhookKey } from './mercadopago.js';
 import {
   getToken, getCustomerId, listWebhooks, createWebhook, regenerateWebhookSecret, pingWebhook,
@@ -28,7 +30,8 @@ const readJson = async (request) => {
   }
 };
 
-function requireAdmin(request, env) {
+// Painel: chave no cabeçalho Authorization. 10 erros em 15 min bloqueiam o IP por 15 min.
+async function requireAdmin(request, env) {
   const h = request.headers.get('authorization') || '';
   const key = h.replace(/^Bearer\s+/i, '').trim();
   const configured = String(env.ADMIN_KEY || '').trim();
@@ -38,7 +41,12 @@ function requireAdmin(request, env) {
   if (configured.length < 12) {
     throw new HttpError(503, `A ADMIN_KEY cadastrada tem ${configured.length} caracteres; por segurança, o mínimo é 12. Troque o segredo por uma senha maior.`);
   }
-  if (!safeEqual(key, configured)) throw new HttpError(401, 'Chave inválida.');
+  const failKey = `admin-fail:${clientIp(request)}`;
+  if ((await peek(env, failKey, 900)) >= 10) throw new HttpError(429, 'Muitas tentativas erradas. O painel está bloqueado para este acesso por 15 minutos.');
+  if (!safeEqual(key, configured)) {
+    await hit(env, failKey, 900);
+    throw new HttpError(401, 'Chave inválida.');
+  }
 }
 
 // ------------------------------------------------------------------ Webhook da Vavi
@@ -100,7 +108,7 @@ async function setupVaviWebhook(env, origin) {
 }
 
 async function admin(path, request, env, url) {
-  requireAdmin(request, env);
+  await requireAdmin(request, env);
   const m = request.method;
 
   if (path === '/admin/status' && m === 'GET') {
@@ -171,6 +179,12 @@ async function admin(path, request, env, url) {
     if (!r.ok) throw new HttpError(502, `CallMeBot recusou: ${r.body || r.error}`);
     return json({ ok: true });
   }
+  if (path === '/admin/products' && m === 'GET') return json(await adminProducts(env));
+  let pm = path.match(/^\/admin\/products\/([\w-]+)$/);
+  if (pm && m === 'POST') return json(await updateAdminProduct(env, pm[1], await readJson(request)));
+  pm = path.match(/^\/admin\/products\/([\w-]+)\/(up|down)$/);
+  if (pm && m === 'POST') return json(await moveFeatured(env, pm[1], pm[2]));
+  if (path === '/admin/finance' && m === 'GET') return json(await finance(env, url.searchParams.get('from'), url.searchParams.get('to')));
   if (path === '/admin/measurements' && m === 'GET') return json(await adminOverview(env));
   if (path === '/admin/measurements' && m === 'POST') {
     const b = await readJson(request);
@@ -200,11 +214,14 @@ async function admin(path, request, env, url) {
         vaviError: o.vavi_error,
         paymentMethod: o.payment_method || 'mercadopago',
         customerReportedAt: o.customer_reported_at,
+        cancelReason: o.cancel_reason,
+        cancelledAt: o.cancelled_at,
+        paidAt: o.paid_at,
         pix: null,
       }))
     );
   }
-  let mm = path.match(/^\/admin\/orders\/([A-Z0-9]+)\/(resend|check-payment|mark-paid|cancel|check-vavi)$/);
+  let mm = path.match(/^\/admin\/orders\/([A-Z0-9]+)\/(resend|check-payment|mark-paid|cancel|check-vavi|cost)$/);
   if (mm && m === 'POST') {
     let o = await getOrder(env, mm[1]);
     if (!o) throw new HttpError(404, 'Pedido não encontrado.');
@@ -214,7 +231,11 @@ async function admin(path, request, env, url) {
     if (mm[2] === 'mark-paid') {
       o = await markPaidManually(env, o.id);
     } else if (mm[2] === 'cancel') {
-      o = await cancelManually(env, o.id);
+      const b = await readJson(request);
+      return json(await cancelOrder(env, o.id, b.reason, { notifyCustomer: b.notify !== false }));
+    } else if (mm[2] === 'cost') {
+      const b = await readJson(request);
+      return json(await setOrderCost(env, o.id, b.cost));
     } else if (mm[2] === 'resend') {
       if (!['pago', 'erro_vavi', 'enviado_vavi'].includes(o.status)) throw new HttpError(400, 'Só pedidos pagos podem ser enviados.');
       o = await sendOrderToVavi(env, o);
@@ -237,6 +258,11 @@ export async function onRequest(context) {
 
   try {
     if (!env.DB) throw new HttpError(500, 'Banco D1 não vinculado (binding "DB").');
+    // Requisições que alteram dados só podem vir da própria loja (webhooks são a exceção)
+    if (m !== 'GET' && m !== 'HEAD' && !path.startsWith('/webhooks/')) {
+      const origin = request.headers.get('origin');
+      if (origin && origin !== url.origin) throw new HttpError(403, 'Origem não permitida.');
+    }
 
     if (path === '/config' && m === 'GET') {
       const min = Number(env.PRODUCTION_DAYS_MIN || 3);
@@ -257,8 +283,12 @@ export async function onRequest(context) {
       const body = await readJson(request);
       return json(await priceItems(env, body.items));
     }
-    if (path === '/shipping' && m === 'POST') return json(await quoteShipping(env, await readJson(request)));
+    if (path === '/shipping' && m === 'POST') {
+      await limit(env, request, 'shipping', 80, 3600);
+      return json(await quoteShipping(env, await readJson(request)));
+    }
     if (path === '/checkout' && m === 'POST') {
+      await limit(env, request, 'checkout', 15, 3600, 'Muitos pedidos em pouco tempo. Aguarde um pouco e tente de novo.');
       const session = await getSession(env, request);
       if (!session && emailEnabled(env)) throw new HttpError(401, 'Entre com seu e-mail para finalizar a compra.');
       return json(await createCheckout(env, url.origin, await readJson(request), session), 201);
@@ -275,6 +305,7 @@ export async function onRequest(context) {
       return b.email;
     };
     if (path === '/auth/start' && m === 'POST') {
+      await limit(env, request, 'auth-start', 15, 3600);
       const b = await readJson(request);
       await setSetting(env, 'site_origin', url.origin);
       if (!emailEnabled(env)) throw new HttpError(503, 'O cadastro ainda não foi configurado na loja.');
@@ -282,18 +313,21 @@ export async function onRequest(context) {
       return json(r.mode === 'code' ? { mode: 'code', emailMasked: r.email.replace(/^(.{2})[^@]*(@.*)$/, '$1•••$2') } : { mode: 'signup' });
     }
     if (path === '/auth/signup' && m === 'POST') {
+      await limit(env, request, 'auth-signup', 5, 3600, 'Muitos cadastros feitos daqui. Tente de novo mais tarde.');
       const b = await readJson(request);
       if (!emailEnabled(env)) throw new HttpError(503, 'O cadastro ainda não foi configurado na loja.');
       const { token, customer } = await quickSignup(env, b.email, b.name);
       return json(await profile(env, customer), 200, { 'set-cookie': sessionCookie(request, token) });
     }
     if (path === '/auth/request-code' && m === 'POST') {
+      await limit(env, request, 'auth-start', 15, 3600);
       const b = await readJson(request);
       await setSetting(env, 'site_origin', url.origin);
       const r = await requestCode(env, await emailFrom(b));
       return json({ sent: true, emailMasked: r.email.replace(/^(.{2})[^@]*(@.*)$/, '$1•••$2') });
     }
     if (path === '/auth/verify' && m === 'POST') {
+      await limit(env, request, 'auth-verify', 30, 3600);
       const b = await readJson(request);
       const { token, customer } = await verifyCode(env, await emailFrom(b), b.code);
       if (b.orderId && b.token) { b.importOrderId = b.orderId; b.importToken = b.token; }
@@ -352,12 +386,14 @@ export async function onRequest(context) {
     }
     mm = path.match(/^\/orders\/([A-Z0-9]+)\/paid$/);
     if (mm && m === 'POST') {
+      await limit(env, request, 'report-paid', 20, 3600);
       let o = await getOrder(env, mm[1]);
       if (!o || !safeEqual(o.access_token, url.searchParams.get('t') || '')) throw new HttpError(404, 'Pedido não encontrado.');
       o = await reportPaid(env, o);
       return json(publicOrder(o, env));
     }
     if (path === '/orders/lookup' && m === 'POST') {
+      await limit(env, request, 'lookup', 10, 3600);
       const b = await readJson(request);
       const o = await getOrder(env, String(b.orderId || '').trim().toUpperCase());
       if (!o || o.email !== String(b.email || '').trim().toLowerCase()) throw new HttpError(404, 'Pedido não encontrado para este e-mail.');
@@ -384,14 +420,13 @@ export async function onRequest(context) {
     // Banco sem as tabelas/colunas de uma atualização: diz qual migração rodar
     const msg = String(e?.message || e);
     if (/no such (table|column)/i.test(msg)) {
-      const m = /verified/i.test(msg) ? '0004_cadastro_rapido' : /customers|addresses|login_codes|sessions|notified/i.test(msg) ? '0003_contas' : /payment_method|customer_reported_at/i.test(msg) ? '0002_pix_direto' : null;
+      const m = /cancel_reason|vavi_cost|payment_fee|featured|unit_cost|rate_limits/i.test(msg) ? '0005_admin' : /verified/i.test(msg) ? '0004_cadastro_rapido' : /customers|addresses|login_codes|sessions|notified/i.test(msg) ? '0003_contas' : /payment_method|customer_reported_at/i.test(msg) ? '0002_pix_direto' : null;
       return json({
         error: m
           ? `O banco de dados da loja precisa ser atualizado: rode uma vez no Console do D1 o arquivo migrations/${m}.console.sql.`
           : 'O banco de dados da loja está incompleto: rode o schema.console.sql no Console do D1.',
-        detail: msg.slice(0, 200),
       }, 500);
     }
-    return json({ error: 'Erro interno. Tente novamente.', detail: msg.slice(0, 200) }, 500);
+    return json({ error: 'Erro interno. Tente novamente.' }, 500);
   }
 }

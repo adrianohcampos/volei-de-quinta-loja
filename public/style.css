@@ -340,3 +340,8 @@ img.placeholder { object-fit: contain !important; padding: 18%; opacity: .35; ba
 .flow li.done + li::after, .flow li.done + li.done::after { background: var(--gold); }
 .flow li.now { color: var(--gold); }
 .flow li.now::before { border-color: var(--gold); color: var(--gold); }
+
+/* Produto em destaque */
+.card .img { position: relative; }
+.feat { position: absolute; top: 10px; left: 10px; z-index: 1; background: var(--gold); color: var(--navy-900); font-size: .74rem; font-weight: 800;
+  padding: 4px 10px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,.3); }
