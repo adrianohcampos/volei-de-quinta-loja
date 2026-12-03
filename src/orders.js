@@ -73,7 +73,7 @@ export function parseShippingOptions(data, allowPickup) {
   return findOptions(data)
     .filter((o) => !o.error && !o.errorMessage && o.available !== false && o.isAvailable !== false)
     .map((o) => {
-      const carrier = clean(asText(pick(o, CARRIER_KEYS)), 40);
+      const carrier = clean(asText(pick(o, CARRIER_KEYS)), 40).replace(/^vavi.*$/i, ''); // o cliente não vê o nome do fornecedor
       const service = clean(asText(pick(o, NAME_KEYS)), 60);
       const name = clean([carrier, service].filter(Boolean).filter((x, i, arr) => arr.indexOf(x) === i).join(' · ') || 'Entrega', 80);
       return { name, price: round2(priceOf(o)), days: daysOf(o) };
