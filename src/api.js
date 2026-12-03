@@ -5,7 +5,7 @@ import { maybeSync, runSync, listProducts, getProduct, priceItems } from './cata
 import {
   quoteShipping, createCheckout, refreshPayment, expireIfNeeded, publicOrder,
   handleMercadoPagoWebhook, handleVaviEvent, sendOrderToVavi,
-  paymentMode, reportPaid, markPaidManually, cancelManually, simulateFreight, buildPackage,
+  paymentMode, reportPaid, markPaidManually, cancelManually, simulateFreight, buildPackage, checkVaviDraft,
 } from './orders.js';
 import { pixConfig } from './pix.js';
 import {
@@ -196,10 +196,13 @@ async function admin(path, request, env, url) {
       }))
     );
   }
-  let mm = path.match(/^\/admin\/orders\/([A-Z0-9]+)\/(resend|check-payment|mark-paid|cancel)$/);
+  let mm = path.match(/^\/admin\/orders\/([A-Z0-9]+)\/(resend|check-payment|mark-paid|cancel|check-vavi)$/);
   if (mm && m === 'POST') {
     let o = await getOrder(env, mm[1]);
     if (!o) throw new HttpError(404, 'Pedido não encontrado.');
+    if (mm[2] === 'check-vavi') {
+      return json(await checkVaviDraft(env, o));
+    }
     if (mm[2] === 'mark-paid') {
       o = await markPaidManually(env, o.id);
     } else if (mm[2] === 'cancel') {
@@ -207,6 +210,7 @@ async function admin(path, request, env, url) {
     } else if (mm[2] === 'resend') {
       if (!['pago', 'erro_vavi', 'enviado_vavi'].includes(o.status)) throw new HttpError(400, 'Só pedidos pagos podem ser enviados.');
       o = await sendOrderToVavi(env, o);
+      return json({ status: o.status, vaviDraftId: o.vavi_draft_id, vaviError: o.vavi_error, respostaVavi: await getSetting(env, 'last_vavi_send_raw') });
     } else {
       o = await refreshPayment(env, { ...o, status: o.status === 'expirado' ? 'aguardando_pagamento' : o.status }, { force: true });
     }

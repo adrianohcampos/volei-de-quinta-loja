@@ -101,7 +101,8 @@ async function render(flash = '') {
             <td>${o.items.map((l) => `${l.qty}× ${esc(l.name)}`).join('<br>')}</td>
             <td>${brl(o.total)}<br><small class="muted">frete ${brl(o.shipping.amount)}</small></td>
             <td><span class="tag ${cls}">${esc(label)}</span>${o.rawStatus === 'aguardando_pagamento' && o.customerReportedAt ? `<br><span class="tag gold" style="margin-top:4px">Cliente avisou que pagou · ${dt(o.customerReportedAt)}</span>` : ''}<br><small class="muted">${o.paymentMethod === 'pix_direto' ? 'Pix direto' : 'Mercado Pago'}</small>${o.vaviStatus ? `<br><small class="muted">Vavi: ${esc(o.vaviStatus)}</small>` : ''}${o.tracking ? `<br><small>${esc(o.tracking.code)}</small>` : ''}${o.vaviError ? `<br><small style="color:var(--err)">${esc(o.vaviError)}</small>` : ''}</td>
-            <td>${['pago', 'erro_vavi'].includes(o.rawStatus) ? `<button class="btn sm" data-act="resend" data-id="${esc(o.id)}">Reenviar à Vavi</button>` : ''}
+            <td>${['pago', 'erro_vavi', 'enviado_vavi'].includes(o.rawStatus) ? `<button class="btn sm" data-act="resend" data-id="${esc(o.id)}">Reenviar à Vavi</button>` : ''}
+                ${['pago', 'erro_vavi', 'enviado_vavi', 'descartado_vavi'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="check-vavi" data-id="${esc(o.id)}" style="margin-top:4px">Verificar na Vavi</button>` : ''}
                 ${o.paymentMethod === 'pix_direto' && ['aguardando_pagamento', 'expirado', 'cancelado'].includes(o.rawStatus) ? `<button class="btn sm" data-act="mark-paid" data-id="${esc(o.id)}" data-total="${esc(brl(o.total))}">Marcar como pago</button>` : ''}
                 ${o.paymentMethod !== 'pix_direto' && ['aguardando_pagamento', 'expirado'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="check" data-id="${esc(o.id)}">Checar Pix</button>` : ''}
                 ${['aguardando_pagamento', 'expirado'].includes(o.rawStatus) ? `<button class="btn sm ghost" data-act="cancel" data-id="${esc(o.id)}" style="margin-top:4px">Cancelar</button>` : ''}</td>
@@ -134,6 +135,7 @@ root.addEventListener('click', async (e) => {
     if (act === 'test-whatsapp') r = await api('/test-whatsapp', 'POST');
     if (act === 'resend') r = await api(`/orders/${b.dataset.id}/resend`, 'POST');
     if (act === 'check') r = await api(`/orders/${b.dataset.id}/check-payment`, 'POST');
+    if (act === 'check-vavi') r = await api(`/orders/${b.dataset.id}/check-vavi`, 'POST');
     if (act === 'mark-paid') {
       if (!confirm(`Confirma que o Pix de ${b.dataset.total} do pedido ${b.dataset.id} caiu na conta? O pedido será enviado para a Vavi.`)) return;
       r = await api(`/orders/${b.dataset.id}/mark-paid`, 'POST');
@@ -142,7 +144,7 @@ root.addEventListener('click', async (e) => {
       if (!confirm(`Cancelar o pedido ${b.dataset.id}?`)) return;
       r = await api(`/orders/${b.dataset.id}/cancel`, 'POST');
     }
-    render(`<div class="msg ok">Feito: <code>${esc(JSON.stringify(r))}</code></div>`);
+    render(`<div class="msg ok">${r?.mensagem ? `<b>${esc(r.mensagem)}</b>` : 'Feito.'}<pre style="margin:8px 0 0">${esc(JSON.stringify(r, null, 2))}</pre></div>`);
   } catch (err) {
     if (err.message !== '401') render(`<div class="msg err">${esc(err.message)}</div>`);
   } finally { b.disabled = false; b.textContent = old; }

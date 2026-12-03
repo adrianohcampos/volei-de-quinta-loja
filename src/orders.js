@@ -1,7 +1,7 @@
 // Fluxo do pedido: frete -> checkout Pix -> pagamento -> envio para a Vavi -> acompanhamento
 import { getOrder, updateOrder, setSetting } from './db.js';
 import { priceItems } from './catalog.js';
-import { simulateShipping, createIntegrationOrder } from './vavi.js';
+import { simulateShipping, createIntegrationOrder, getIntegrationOrder } from './vavi.js';
 import { createPixPayment, getPayment, webhookKey } from './mercadopago.js';
 import { pixConfig, buildPixPayload, qrSvgDataUrl } from './pix.js';
 import { notifyOrder } from './email.js';
@@ -411,6 +411,38 @@ export async function handleMercadoPagoWebhook(env, url, body) {
 }
 
 // ------------------------------------------------------------------ Vavi
+// Confere na Vavi se o rascunho do pedido existe (busca pelo code = id do pedido).
+// Se não existir, volta o pedido para "pago" para poder reenviar.
+export async function checkVaviDraft(env, order) {
+  const r = await getIntegrationOrder(env, order.vavi_draft_id || order.id);
+  let r2 = r;
+  if (r.status === 204 && order.vavi_draft_id) r2 = await getIntegrationOrder(env, order.id); // tenta também pelo code
+  const paidish = ['pago', 'enviado_vavi', 'erro_vavi', 'confirmado', 'descartado_vavi'].includes(order.status);
+  if (r2.status === 204) {
+    if (paidish && order.status !== 'confirmado') {
+      await updateOrder(env, order.id, { status: 'pago', vavi_draft_id: null, vavi_status: null, vavi_error: 'Não encontrado na Vavi: pronto para reenviar.' });
+    }
+    return { existe: false, mensagem: 'A Vavi não tem esse pedido. O status voltou para "Pago": clique em Reenviar à Vavi.', pedido: await getOrder(env, order.id) };
+  }
+  if (!r2.ok) return { existe: null, mensagem: `A Vavi respondeu HTTP ${r2.status}.`, resposta: (r2.text || '').slice(0, 500) };
+  const d = r2.data || {};
+  const st = String(d.status ?? d.Status ?? '');
+  const f = {};
+  const draftId = d.id ?? d.draftId;
+  if (draftId) f.vavi_draft_id = String(draftId);
+  if (/fail/i.test(st)) { f.status = 'erro_vavi'; f.vavi_status = 'Failed'; f.vavi_error = String(d.failureReason || 'Falha de normalização na Vavi'); }
+  else if (/discard/i.test(st)) { f.status = 'descartado_vavi'; f.vavi_status = 'Discarded'; }
+  else if (/convert/i.test(st)) { f.status = 'confirmado'; if (d.orderId) f.vavi_order_id = String(d.orderId); if (d.orderNSU || d.orderNsu) f.vavi_nsu = String(d.orderNSU || d.orderNsu); }
+  else if (st) { f.vavi_status = `Rascunho (${st})`; if (order.status !== 'confirmado') f.status = 'enviado_vavi'; }
+  if (Object.keys(f).length) await updateOrder(env, order.id, f);
+  return {
+    existe: true,
+    mensagem: `O rascunho existe na Vavi${st ? ` com status "${st}"` : ''}. Procure pelo número ${order.id} ou pelo nome do comprador na área de pedidos de integração do portal.`,
+    rascunho: { id: draftId, status: st, criadoEm: d.receivedAt ?? d.createdAt ?? null },
+    resposta: JSON.stringify(d).slice(0, 800),
+  };
+}
+
 export async function sendOrderToVavi(env, order) {
   if (!order) return null;
   const buyer = parseJSON(order.buyer, {});
@@ -438,6 +470,7 @@ export async function sendOrderToVavi(env, order) {
   };
   try {
     const r = await createIntegrationOrder(env, body);
+    await setSetting(env, 'last_vavi_send_raw', `${order.id} · HTTP ${r.status} · ${new Date().toISOString()}\n${(r.text || '').slice(0, 1500)}`);
     if (r.status === 202 || r.ok) {
       const d = r.data || {};
       const draftId = d.draftId ?? d.id ?? d.integrationOrderId ?? d.data?.draftId ?? null;

@@ -108,6 +108,10 @@ export async function createIntegrationOrder(env, body) {
   return vaviFetch(env, '/api/Customers/Integrations/Orders', { method: 'POST', body });
 }
 
+export async function getIntegrationOrder(env, identifier) {
+  return vaviFetch(env, `/api/Customers/Integrations/Orders/${encodeURIComponent(identifier)}`);
+}
+
 export async function getVaviOrder(env, identifier) {
   return vaviFetch(env, `/api/Customers/Orders/${encodeURIComponent(identifier)}`);
 }
